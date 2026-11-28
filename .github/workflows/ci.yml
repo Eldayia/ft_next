@@ -1,21 +1,24 @@
 name: CI
 
+# Also called by release.yml, so a release is only packaged from a tested commit.
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  # When called, github.workflow is the caller's name: it separates a release's
+  # tests from a manual CI run, and the literal prefix avoids the caller's group.
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Linux remains responsible for the complete unit and E2E suites.
+  # Linux owns the complete unit and E2E suites.
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -26,12 +29,12 @@ jobs:
           node-version: 22.23.5
           cache: npm
       - run: npm ci
-      - name: Install Podman and Chromium system dependencies (CI only)
+      - name: Install Podman and Chromium system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y podman
           npx playwright install --with-deps chromium
-      - name: Verify required local engine
+      - name: Start local services (PostgreSQL, runner image)
         run: |
           podman info
           npx tsx scripts/services.ts
@@ -39,8 +42,8 @@ jobs:
       - run: npm test
       - run: npm run test:e2e
 
-  # Windows covers the build and explicit portable unit tests, not Podman VM/runner validation.
-  # Review this allowlist when adding tests; Linux still runs every tests/*.test.ts file.
+  # Windows covers the build and explicit portable unit tests, not Podman VM/runner.
+  # tests/release-workflow.test.ts forces every new test to be classified here or Linux-only.
   test-windows:
     runs-on: windows-2025
     timeout-minutes: 20

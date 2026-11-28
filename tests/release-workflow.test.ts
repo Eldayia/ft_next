@@ -326,20 +326,27 @@ test('installable Linux autoextractible: payload inclus et arguments espaces/Uni
   await assert.rejects(buildInstaller(directory), /Installer output already exists/);
 });
 
-test('workflows: double packaging obligatoire, build avant E2E et permissions minimales', async () => {
-  const release = await readFile(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8');
-  const ci = await readFile(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+test('workflows: double packaging obligatoire, tests CI réutilisés avant packaging et permissions minimales', async () => {
+  // Normalize so a CRLF checkout can never hide a contract change (see .gitattributes).
+  const read = async (name: string) =>
+    (await readFile(new URL(`../.github/workflows/${name}`, import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
+  const release = await read('release.yml');
+  const ci = await read('ci.yml');
+  assert.match(ci, /^  workflow_call:$/m);
+  assert.match(release, /^  tests:\n    needs: identity\n    uses: \.\/\.github\/workflows\/ci\.yml$/m);
+  assert.match(release, /^  package-linux:\n    needs: \[identity, tests\]$/m);
+  assert.match(release, /^  package-windows:\n    needs: \[identity, tests\]$/m);
   assert.match(release, /needs: \[package-linux, package-windows\]/);
   assert.match(release, /needs: \[package-linux, package-windows, assemble\]/);
-  assert.ok(release.indexOf('- run: npm run build') < release.indexOf('- run: npm run test:e2e'));
   assert.ok(ci.indexOf('- run: npm run build') < ci.indexOf('- run: npm run test:e2e'));
   assert.equal((release.match(/contents: write/g) ?? []).length, 1);
-  assert.match(release, /permissions:\n  contents: read/);
-  assert.match(ci, /permissions:\n  contents: read/);
+  assert.doesNotMatch(ci, /contents: write/);
+  assert.match(release, /^permissions:\n  contents: read$/m);
+  assert.match(ci, /^permissions:\n  contents: read$/m);
   assert.doesNotMatch(release, /path: release\/\*|release upload.*release\/\*|continue-on-error/);
   const selected = (workflow: string) => [...workflow.matchAll(/^\s+tests\/([\w-]+\.test\.ts)$/gm)]
     .map(match => match[1]).sort();
-  assert.deepEqual(selected(ci), selected(release), 'CI and release must cover the same Windows tests');
+  assert.deepEqual(selected(release), [], 'The Windows test list lives only in ci.yml');
   // A new test must get an explicit portability decision, never a silent omission.
   const linuxOnly = [
     'auth.test.ts', 'db-config.test.ts', 'runner.test.ts', 'runner-solutions.test.ts',
@@ -351,7 +358,7 @@ test('workflows: double packaging obligatoire, build avant E2E et permissions mi
   assert.deepEqual(classified, allTests, 'Classify every new unit test for Windows or Linux-only coverage');
   for (const workflow of [ci, release]) {
     for (const match of workflow.matchAll(/uses: ([^\s#]+)/g))
-      assert.match(match[1], /@[a-f0-9]{40}$/);
+      if (!match[1].startsWith('./')) assert.match(match[1], /@[a-f0-9]{40}$/);
     for (const match of workflow.matchAll(/^\s+tests\/([\w-]+\.test\.ts)$/gm))
       await accessTest(match[1]);
   }
