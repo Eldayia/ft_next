@@ -506,7 +506,9 @@ export async function startUpdatedSupervisor({installRoot, version, jobId}) {
   let child;
   try {
     child = spawn(node, [path.join(installRoot, 'scripts', 'supervisor.mjs')], {
-      cwd: installRoot, detached: process.platform !== 'win32',
+      // The committed supervisor must outlive this helper on Windows too:
+      // disconnect()/unref() alone do not escape libuv's parent Job Object.
+      cwd: installRoot, detached: true, windowsHide: true,
       env: {...process.env, FT_NEXT_EXPECTED_INSTANCE: instanceId, FT_NEXT_UPDATE_JOB_ID: jobId, FT_NEXT_NO_BROWSER: '1'},
       stdio: ['ignore', log, log, 'ipc'],
     });

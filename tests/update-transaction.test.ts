@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {mkdtemp, mkdir, writeFile, readFile, rm, copyFile, rename, lstat, chmod, open} from 'node:fs/promises';
 import path from 'node:path';
 import {tmpdir} from 'node:os';
-import {spawn} from 'node:child_process';
+import childProcess, {spawn} from 'node:child_process';
+import {syncBuiltinESMExports} from 'node:module';
+import {EventEmitter} from 'node:events';
 import {createServer} from 'node:net';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -11,7 +13,7 @@ import {createUpdateBundle} from '../scripts/update-bundle.mjs';
 import {rewriteUpdateBundle, writeProductionFixture} from './update-fixture';
 import {SERVICE_FILES, serviceFingerprint, createUpdateJob, updateUpdateJob, abandonUpdateJob,
   stageUpdateJob, readUpdateJob, updatePaths, prepareUpdateHandoff, cancelUpdateHandoff,
-  applyStagedUpdate, recoverPendingUpdate, atomicJSON, acquireHelperLock, readActiveUpdateJob} from '../scripts/update-core.mjs';
+  applyStagedUpdate, recoverPendingUpdate, atomicJSON, acquireHelperLock, readActiveUpdateJob, startUpdatedSupervisor} from '../scripts/update-core.mjs';
 
 const platform = process.platform === 'win32' ? 'win32-x64' : 'linux-x64';
 const temp = async () => {
@@ -55,6 +57,48 @@ async function preserved(root: string) {
   assert.equal(await readFile(path.join(root, 'bootstrap.mjs'), 'utf8'), 'stable bootstrap');
   assert.equal(await readFile(path.join(root, 'launch.cmd'), 'utf8'), 'stable launcher');
 }
+test('Windows updated supervisor spawn is detached and hidden while retaining private IPC/logs', async t => {
+  const directory = await temp();
+  await mkdir(path.join(directory, '.local'));
+  const platformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform');
+  assert.ok(platformDescriptor);
+  let launch: {command: string; args: string[]; options: any} | undefined;
+  let unref = false;
+  const messages: unknown[] = [];
+  const fake = Object.assign(new EventEmitter(), {
+    pid: 12345, exitCode: null, signalCode: null, connected: true,
+    send(message: unknown) { messages.push(message); },
+    disconnect() { fake.connected = false; }, unref() { unref = true; },
+  });
+  try {
+    t.mock.method(childProcess, 'spawn', ((command: string, args: string[], options: any) => {
+      launch = {command, args, options}; return fake;
+    }) as unknown as typeof spawn);
+    syncBuiltinESMExports(); // update the production module's live builtin ESM binding
+    t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({
+      app: 'Ft_Next', status: 'ok', appVersion: '0.2.0', instanceId: launch!.options.env.FT_NEXT_EXPECTED_INSTANCE,
+    })));
+    Object.defineProperty(process, 'platform', {...platformDescriptor, value: 'win32'});
+    const checked = await startUpdatedSupervisor({installRoot: directory, version: '0.2.0', jobId: 'b'.repeat(32)});
+    assert.ok(launch);
+    assert.equal(launch.command, path.join(directory, 'runtime', 'node.exe'));
+    assert.deepEqual(launch.args, [path.join(directory, 'scripts', 'supervisor.mjs')]);
+    assert.equal(launch.options.detached, true, 'unref/disconnect cannot replace Windows process detachment');
+    assert.equal(launch.options.windowsHide, true);
+    assert.equal(launch.options.stdio[0], 'ignore');
+    assert.equal(typeof launch.options.stdio[1], 'number');
+    assert.equal(launch.options.stdio[1], launch.options.stdio[2]);
+    assert.equal(launch.options.stdio[3], 'ipc');
+    checked.release!();
+    assert.deepEqual(messages, [{type: 'update-commit', jobId: 'b'.repeat(32)}]);
+    assert.equal(fake.connected, false);
+    assert.equal(unref, true);
+  } finally {
+    Object.defineProperty(process, 'platform', platformDescriptor);
+    t.mock.restoreAll(); syncBuiltinESMExports();
+    await rm(directory, {recursive: true, force: true});
+  }
+});
 test('fingerprint is deterministic, CRLF-independent and sensitive to content', async () => {
   const directory = await temp();
   try {
@@ -317,9 +361,22 @@ async function freePort() {
   await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   return address.port;
 }
-async function fixtureDiagnostics(root: string, jobId: string) {
+async function fixtureDiagnostics(root: string, jobId: string, helperPid?: number) {
   const details: Record<string, unknown> = {};
   try { details.job = await readUpdateJob(root, jobId); } catch (error: any) { details.jobError = error.code ?? error.message; }
+  const liveness = (pid: number) => {
+    if (!Number.isSafeInteger(pid) || pid <= 0) return 'invalid-pid';
+    try { process.kill(pid, 0); return 'exists'; }
+    catch (error: any) { return error.code === 'ESRCH' ? 'exited' : `unknown:${error.code}`; }
+  };
+  if (helperPid) details.helper = {pid: helperPid, liveness: liveness(helperPid)};
+  for (const name of ['helper-exit.json', 'fixture-instance.json']) {
+    try {
+      const info = JSON.parse(await readFile(path.join(root, '.local', name), 'utf8'));
+      details[name] = {pid: info.pid, code: info.code, version: info.version,
+        instanceId: info.instanceId, liveness: liveness(info.pid)};
+    } catch (error: any) { details[name] = error.code ?? error.message; }
+  }
   for (const name of ['helper-fixture.log', 'update-helper.log', 'update-supervisor.log']) {
     let handle: Awaited<ReturnType<typeof open>> | undefined;
     try {
@@ -434,12 +491,19 @@ async function handoffParent(f: {root: string; directory: string; jobId: string}
 import {runUpdateHelper} from ${JSON.stringify(pathToFileURL(handoff.helper).href)};
 await runUpdateHelper(process.argv[2],process.argv[3],{parentExitTimeoutMs:${timeoutMs}});`);
   }
+  // Record normal Node termination. A Windows Job Object kill does not run
+  // this hook, even if the helper managed to commit before it was terminated.
+  const exitRecorder = path.join(f.directory, 'helper-exit-recorder.mjs');
+  await writeFile(exitRecorder, `
+import {writeFileSync} from 'node:fs';
+process.once('exit',code=>writeFileSync(${JSON.stringify(path.join(f.root, '.local/helper-exit.json'))},
+ JSON.stringify({pid:process.pid,code})));`);
   const bridge = path.join(f.directory, 'handoff-parent.mjs');
   await writeFile(bridge, `
 import {spawn} from 'node:child_process';
 import {openSync,closeSync} from 'node:fs';
 const log=openSync(${JSON.stringify(path.join(f.root, '.local/helper-fixture.log'))},'a');
-const child=spawn(${JSON.stringify(handoff.node)},[${JSON.stringify(entry)},${JSON.stringify(f.root)},${JSON.stringify(f.jobId)}],
+const child=spawn(${JSON.stringify(handoff.node)},['--import',${JSON.stringify(pathToFileURL(exitRecorder).href)},${JSON.stringify(entry)},${JSON.stringify(f.root)},${JSON.stringify(f.jobId)}],
  {cwd:${JSON.stringify(f.root)},env:process.env,detached:true,windowsHide:true,stdio:['ignore',log,log,'ipc']});
 closeSync(log);
 child.on('error',e=>{console.error(e);process.exit(1)});
@@ -468,7 +532,7 @@ process.on('message',m=>{
     parent.send!({type: 'begin'}, error => { if (error) reject(error); });
   })};
 }
-test('real helper waits beyond 200ms for runtime-owning parent exit, then updates and preserves data', {timeout: 120_000}, async () => {
+test('real helper waits beyond 200ms for runtime-owning parent exit, then supervisor survives helper exit', {timeout: 120_000}, async () => {
   const f = await realFixture(), port = await freePort();
   const env = {...process.env, FT_NEXT_PORT: String(port)};
   let old: ReturnType<typeof spawn> | undefined, helper: ReturnType<typeof spawn> | undefined;
@@ -492,11 +556,37 @@ test('real helper waits beyond 200ms for runtime-owning parent exit, then update
     assert.equal(JSON.parse(await readFile(path.join(f.root, 'package.json'), 'utf8')).version, '0.1.0');
     assert.equal((await readUpdateJob(f.root, f.jobId)).phase, 'draining');
     assert.equal(await bridge.closed, 0, bridge.errors());
-    const latest = await waitHealth(port, '0.2.0', () => fixtureDiagnostics(f.root, f.jobId));
-    for (let i = 0; i < 100 && (await readUpdateJob(f.root, f.jobId)).phase !== 'committed'; i++) await delay(25);
+    const diagnostic = () => fixtureDiagnostics(f.root, f.jobId, ownedHelperPid);
+    try { await waitOwnedPidExit(ownedHelperPid!); }
+    catch (error) { throw new Error(`Helper must terminate before survival checks: ${await diagnostic()}`, {cause: error}); }
+    let receipt;
+    try { receipt = JSON.parse(await readFile(path.join(f.root, '.local/helper-exit.json'), 'utf8')); }
+    catch (error) { throw new Error(`Missing normal helper exit receipt: ${await diagnostic()}`, {cause: error}); }
+    assert.deepEqual(receipt, {pid: ownedHelperPid, code: 0}, await diagnostic());
+    const sampleHealth = async () => {
+      try {
+        const response = await fetch(`http://127.0.0.1:${port}/api/health`, {signal: AbortSignal.timeout(1000)});
+        assert.equal(response.status, 200);
+        const data = await response.json() as any;
+        assert.equal(data.status, 'ok');
+        assert.equal(data.appVersion, '0.2.0');
+        return data;
+      } catch (error) {
+        throw new Error(`Committed supervisor must survive normal helper exit: ${await diagnostic()}`, {cause: error});
+      }
+    };
+    const latest = await sampleHealth();
+    const stableSince = Date.now();
+    for (let i = 0; i < 5; i++) {
+      await delay(200);
+      const sample = await sampleHealth(); // no retries/relaunch during the survival assertion
+      assert.equal(sample.instanceId, latest.instanceId, await diagnostic());
+      assert.equal(sample.pid, latest.pid, await diagnostic());
+    }
+    assert.ok(Date.now() - stableSince >= 1000, 'observe the same instance for >= 1s AFTER helper termination');
     assert.notEqual(latest.instanceId, initial.instanceId);
     assert.match(latest.instanceId, /^[a-f0-9]{48}$/);
-    assert.equal((await readUpdateJob(f.root, f.jobId)).phase, 'committed', await fixtureDiagnostics(f.root, f.jobId));
+    assert.equal((await readUpdateJob(f.root, f.jobId)).phase, 'committed', await diagnostic());
     const instance = JSON.parse(await readFile(path.join(f.root, '.local/fixture-instance.json'), 'utf8'));
     assert.equal(path.resolve(instance.node).toLowerCase(), path.resolve(oldNode).toLowerCase());
     // Stable bootstrap is a real file in this fixture, unlike the unit fixtures.
