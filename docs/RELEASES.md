@@ -185,7 +185,8 @@ SmartScreen n'est annoncée.
 
 Les commandes suivantes sont des instructions **à exécuter ultérieurement**,
 pas des opérations effectuées par ce chantier. Ne pas créer de tag, pousser ou
-publier sans autorisation explicite.
+publier (y compris par un dispatch `publish=true`, qui commite, tague et pousse
+sur `main`) sans autorisation explicite.
 
 ### 1. Vérifier le code et les deux plateformes sans publication
 
@@ -211,8 +212,10 @@ gh workflow run release.yml --repo Eldayia/ft_next --ref NOM_DE_BRANCHE -f publi
 ```
 
 Un dispatch de branche avec `publish=false` doit construire/tester/package les
-deux plateformes et assembler les assets, **sans publier**. Un dispatch de
-branche avec `publish=true` doit échouer aux gardes, pas créer une release.
+deux plateformes et assembler les assets, **sans publier** (ni commit, ni tag,
+et la version de `package.json` de cette branche est validée telle quelle). Un
+dispatch de branche autre que `main` avec `publish=true` échoue dès le job
+`prepare`, sans rien écrire.
 
 ### 2. Packaging local facultatif, sur chaque hôte natif
 
@@ -247,36 +250,78 @@ L'assemblage vérifie les deux plateformes, versions, empreintes de services et
 hashs, puis produit le manifeste et `SHA256SUMS` dans un nouveau dossier.
 Il ne publie pas. Les métadonnées intermédiaires ne sont pas des assets publics.
 
-### 3. Publication uniquement après validation et autorisation
+### 3. Publication
 
-La version stable de `package.json` doit être exactement `VERSION`.
-Faire approuver le commit, le numéro et les preuves de validation avant toute
-création/poussée du tag. Les commandes ci-dessous ont un effet distant :
+**Parcours recommandé : dispatch depuis GitHub, version automatique.** Depuis
+`main` (aucune modification manuelle de `package.json`, aucun tag à pousser) :
+
+```sh
+gh workflow run release.yml --repo Eldayia/ft_next --ref main -f publish=true -f bump=patch
+# ou une version explicite, strictement supérieure à l'actuelle :
+gh workflow run release.yml --repo Eldayia/ft_next --ref main -f publish=true -f version=1.4.0
+```
+
+Entrées : `publish` (faux par défaut : validation seule), `bump`
+(`patch`, `minor`, `major`, défaut `patch`) et `version` optionnelle `X.Y.Z`
+stricte (sans `v` ni prérelease ; elle prime sur `bump`). Avant tout dispatch
+publiant, faire approuver le numéro attendu et les preuves de validation.
+
+Le job `prepare` (script `scripts/prepare-release.mjs`) :
+
+1. refuse tout dispatch publiant hors `main`, une version non stricte ou
+   non supérieure à `package.json`, un `package-lock.json` incohérent ;
+2. vérifie que `main` distant est encore le commit du dispatch et que le tag
+   `vX.Y.Z` n'existe ni localement ni sur le dépôt distant ;
+3. ne modifie que les champs `version` de `package.json` et
+   `package-lock.json` (mise en forme conservée), commite
+   `chore(release): vX.Y.Z` (auteur `github-actions[bot]`), crée le tag annoté ;
+4. pousse commit et tag en un seul `git push --atomic`, **sans force** : si
+   `main` a avancé ou si le tag est apparu entre-temps, rien n'est poussé et
+   le run échoue ; relancer ensuite le dispatch.
+
+Un push fait avec `GITHUB_TOKEN` ne déclenche aucun autre workflow : tests,
+packaging, assemblage et publication se déroulent donc **dans le même run**, sur
+le SHA du commit de release (transmis en sortie de `prepare`, passé à tous les
+`checkout` et à `ci.yml` via son entrée `ref`). Les gardes reçoivent
+`RELEASE_REF=refs/tags/vX.Y.Z` explicitement : `resolveReleaseRef` n'accepte
+cette surcharge que pour un tag stable strict, depuis un dispatch sur
+`main` ; `verifyIdentity` reste inchangée (tag = `package.json`, tag distant
+= commit du checkout). Si les tests ou le packaging échouent après le push,
+le commit et le tag restent sur `main` sans release ; corriger puis, au choix,
+republier ce tag existant (dispatch sur le tag ci-dessous) ou publier une
+version supérieure.
+
+**Parcours historique : tag poussé à la main** (toujours supporté). La version
+de `package.json` doit être exactement `VERSION` :
 
 ```sh
 git tag -a vVERSION -m "Ft_Next vVERSION" COMMIT_APPROUVE
 git push origin refs/tags/vVERSION
 ```
 
-Le push du tag déclenche la publication prévue par le workflow. Celui-ci
-ne crée jamais de tag : il exige un tag stable exact `vVERSION`, existant
-sur le dépôt distant et résolvant au commit du checkout/version du package.
-Pour un tag distant déjà approuvé, un dispatch explicite est également prévu :
+Le push du tag déclenche la publication. Pour un tag distant déjà approuvé,
+un dispatch explicite est également prévu (`bump` et `version` ignorés ou
+refusés pour un tag) :
 
 ```sh
 gh workflow run release.yml --repo Eldayia/ft_next --ref vVERSION -f publish=true
 ```
 
-Ne pas exécuter les deux parcours simultanément. Le workflow enchaîne
-`identity` (garde rapide du tag/version), `tests` (réutilise `ci.yml` : suite
-Linux complète + E2E, tests portables Windows), puis le packaging. La liste des
-tests Windows n'existe que dans `ci.yml`. Les fins de ligne sont fixées par
-`.gitattributes`, pour que les fichiers empaquetés et les tests de contrat
-voient les mêmes octets sur les deux plateformes. Les jobs de packaging Linux et Windows
-doivent tous deux avoir réussi, puis l'assemblage être complet, **avant**
-création/reprise d'une draft et upload. Le job de publication revalide
-l'identité, les fichiers et les octets relus sur GitHub avant de publier.
-Seul ce job dispose de `contents: write` ; tests et packaging restent en
+Une seule release publiante à la fois (groupe de concurrence `release-publish`,
+sans annulation du run en cours). Prérequis : la protection de `main` doit
+autoriser `github-actions[bot]` à pousser (sinon `prepare` échoue proprement,
+sans tag) et le dépôt doit permettre aux workflows d'écrire avec `GITHUB_TOKEN`.
+
+Le workflow enchaîne `prepare`, `identity` (garde rapide du tag/version),
+`tests` (réutilise `ci.yml` : suite Linux complète + E2E, tests portables
+Windows), puis le packaging. La liste des tests Windows n'existe que dans
+`ci.yml`. Les fins de ligne sont fixées par `.gitattributes`, pour que les
+fichiers empaquetés et les tests de contrat voient les mêmes octets sur les deux
+plateformes. Les jobs de packaging Linux et Windows doivent tous deux avoir
+réussi, puis l'assemblage être complet, **avant** création/reprise d'une draft
+et upload. Le job de publication revalide l'identité, les fichiers et les octets
+relus sur GitHub avant de publier. Seuls `prepare` (commit, tag, push) et
+`publish` disposent de `contents: write` ; tests et packaging restent en
 lecture. Une relance ne peut reprendre qu'une draft d'identité strictement
 identique ; une release déjà publiée ou une draft différente n'est pas écrasée.
 

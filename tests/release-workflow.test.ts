@@ -9,8 +9,10 @@ import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 
 // These build/release tools are plain Node ESM and intentionally need no tsx runtime.
-const {assembleRelease, buildInstaller, releaseNames, verifyIdentity, validateDraft} =
+const {assembleRelease, buildInstaller, releaseNames, verifyIdentity, validateDraft, resolveReleaseRef} =
   await import(new URL('../scripts/assemble-release.mjs', import.meta.url).href);
+const {nextVersion, planRelease, withVersion} =
+  await import(new URL('../scripts/prepare-release.mjs', import.meta.url).href);
 const {windowsSetupArguments} = await import(new URL('../scripts/smoke-release.mjs', import.meta.url).href);
 const platforms = ['linux-x64', 'win32-x64'] as const;
 const version = '1.2.3';
@@ -176,6 +178,69 @@ test('gardes: branche sans publication autorisée, tags lightweight/annotés exi
   await assert.rejects(verifyIdentity({...base, remoteTags: `${commit}\t${base.ref}\n${commit}\trefs/tags/other\n`}), /Unexpected remote tag/);
 });
 
+test('gardes: ref de tag créée par le run, acceptée seulement depuis un dispatch main et toujours épinglée', async () => {
+  const tag = `refs/tags/v${version}`;
+  const main = {githubRef: 'refs/heads/main', eventName: 'workflow_dispatch'};
+  assert.equal(resolveReleaseRef({...main, releaseRef: tag}), tag);
+  assert.equal(resolveReleaseRef({...main, releaseRef: ''}), 'refs/heads/main');
+  assert.equal(resolveReleaseRef({...main, releaseRef: undefined}), 'refs/heads/main');
+  assert.equal(resolveReleaseRef({githubRef: tag, eventName: 'push', releaseRef: tag}), tag);
+  for (const bad of [
+    {...main, releaseRef: 'refs/tags/v1.2.3-beta'}, {...main, releaseRef: 'refs/tags/v01.2.3'},
+    {...main, releaseRef: 'refs/tags/v1.2.3\nx'}, {...main, releaseRef: 'refs/heads/other'},
+    {...main, releaseRef: 'v1.2.3'},
+    {...main, githubRef: 'refs/heads/feature', releaseRef: tag},
+    {...main, eventName: 'push', releaseRef: tag},
+    {githubRef: 'refs/tags/v1.2.2', eventName: 'push', releaseRef: tag},
+  ]) assert.throws(() => resolveReleaseRef(bad), /Unauthorized release ref override/);
+  // The explicit ref changes nothing about the identity checks themselves.
+  const base = {version, commit, head: commit, publish: true, ref: tag};
+  await verifyIdentity({...base, remoteTags: `${'d'.repeat(40)}\t${tag}\n${commit}\t${tag}^{}\n`});
+  await assert.rejects(verifyIdentity({...base, version: '1.2.4', remoteTags: `${commit}\t${tag}\n`}), /Stable tag/);
+  await assert.rejects(verifyIdentity({...base, remoteTags: `${'d'.repeat(40)}\t${tag}\n`}), /Remote tag commit mismatch/);
+});
+
+test('version de release: bump ou version explicite strictement supérieure, jamais de prérelease', () => {
+  assert.equal(nextVersion({current: '1.2.3', bump: 'patch'}), '1.2.4');
+  assert.equal(nextVersion({current: '1.2.3', bump: 'minor'}), '1.3.0');
+  assert.equal(nextVersion({current: '1.2.3', bump: 'major'}), '2.0.0');
+  assert.equal(nextVersion({current: '1.2.3', bump: 'patch', version: '1.10.0'}), '1.10.0');
+  assert.equal(nextVersion({current: '1.2.3', bump: 'patch', version: ''}), '1.2.4');
+  for (const bad of ['1.2.3', '1.2.2', '1.1.9', '0.9.9', '1.2.4-beta', 'v1.2.4', '01.2.4', ' 1.2.4', '1.2.4\n', '1.2', '9007199254740992.0.0'])
+    assert.throws(() => nextVersion({current: '1.2.3', bump: 'patch', version: bad}), /greater|stable X\.Y\.Z|range/);
+  for (const bad of ['', 'none', 'PATCH', undefined])
+    assert.throws(() => nextVersion({current: '1.2.3', bump: bad}), /bump must be/);
+  assert.throws(() => nextVersion({current: '1.2.3-rc', bump: 'patch'}), /Current version/);
+});
+
+test('plan de release: tag existant, validation sans écriture, bump uniquement depuis main', () => {
+  const sha = 'e'.repeat(40);
+  const dispatch = {eventName: 'workflow_dispatch', ref: 'refs/heads/main', sha, current: '1.2.3', bump: 'minor', version: '', publish: 'true'};
+  assert.deepEqual(planRelease(dispatch), {mode: 'bump', publish: true, version: '1.3.0', ref: 'refs/tags/v1.3.0', sha: ''});
+  assert.equal(planRelease({...dispatch, version: '2.0.0'}).version, '2.0.0');
+  assert.deepEqual(planRelease({...dispatch, publish: 'false'}), {mode: 'validate', publish: false, version: '', ref: 'refs/heads/main', sha});
+  assert.equal(planRelease({...dispatch, ref: 'refs/heads/feature', publish: 'false'}).mode, 'validate');
+  assert.deepEqual(planRelease({...dispatch, eventName: 'push', ref: 'refs/tags/v1.2.3', publish: ''}),
+    {mode: 'tag', publish: true, version: '', ref: 'refs/tags/v1.2.3', sha});
+  assert.equal(planRelease({...dispatch, ref: 'refs/tags/v1.2.3', publish: 'false'}).publish, false);
+  assert.equal(planRelease({...dispatch, ref: 'refs/tags/v1.2.3'}).mode, 'tag');
+  for (const bad of [
+    {ref: 'refs/heads/feature'}, {ref: 'refs/pull/1/merge'}, {version: '1.2.3'}, {version: '1.2.4-beta'},
+    {publish: 'yes'}, {publish: 'false', version: '1.2.4'}, {ref: 'refs/tags/v1.2.3', version: '1.2.4'},
+    {eventName: 'push'}, {eventName: 'schedule'}, {sha: 'abc'}, {bump: 'none'},
+  ]) assert.throws(() => planRelease({...dispatch, ...bad}));
+});
+
+test('écriture de version: seuls les champs version changent, mise en forme conservée', () => {
+  assert.equal(withVersion('{"name":"x","version":"1.2.3","scripts":{"a":"b"}}\n', '1.2.4', 1),
+    '{"name":"x","version":"1.2.4","scripts":{"a":"b"}}\n');
+  const lock = '{\n  "version": "1.2.3",\n  "packages": {\n    "": {\n      "version": "1.2.3"\n    },\n    "node_modules/y": {\n      "version": "9.9.9"\n    }\n  }\n}\n';
+  const next = withVersion(lock, '1.2.4', 2);
+  assert.equal(next, lock.replace('"1.2.3"', '"1.2.4"').replace('"1.2.3"', '"1.2.4"'));
+  assert.match(next, /"9\.9\.9"/);
+  assert.throws(() => withVersion('{}', '1.2.4', 1), /Version field not found/);
+});
+
 test('publication: seule une draft de même tag/version/commit/manifeste est reprenable', () => {
   const identity = {version, commit, body: 'exact manifest identity', filenames: ['one.zip', 'two.exe']};
   const draft = {id: 42, draft: true, prerelease: false, tag_name: `v${version}`, name: `Ft_Next v${version}`,
@@ -333,13 +398,34 @@ test('workflows: double packaging obligatoire, tests CI réutilisés avant packa
   const release = await read('release.yml');
   const ci = await read('ci.yml');
   assert.match(ci, /^  workflow_call:$/m);
-  assert.match(release, /^  tests:\n    needs: identity\n    uses: \.\/\.github\/workflows\/ci\.yml$/m);
-  assert.match(release, /^  package-linux:\n    needs: \[identity, tests\]$/m);
-  assert.match(release, /^  package-windows:\n    needs: \[identity, tests\]$/m);
-  assert.match(release, /needs: \[package-linux, package-windows\]/);
-  assert.match(release, /needs: \[package-linux, package-windows, assemble\]/);
+  assert.match(release, /^  tests:\n    needs: \[prepare, identity\]\n    uses: \.\/\.github\/workflows\/ci\.yml\n    with:\n      ref: \$\{\{ needs\.prepare\.outputs\.sha \}\}$/m);
+  assert.match(release, /^  identity:\n    needs: prepare$/m);
+  assert.match(release, /^  package-linux:\n    needs: \[prepare, identity, tests\]$/m);
+  assert.match(release, /^  package-windows:\n    needs: \[prepare, identity, tests\]$/m);
+  assert.match(release, /needs: \[prepare, package-linux, package-windows\]/);
+  assert.match(release, /needs: \[prepare, package-linux, package-windows, assemble\]/);
+  // The pipeline runs on the commit `prepare` produced, never on a floating ref.
+  assert.doesNotMatch(release, /RELEASE_COMMIT: \$\{\{ github\.sha \}\}/);
+  const checkouts = release.match(/actions\/checkout@/g)!.length;
+  assert.equal(release.match(/^          ref: \$\{\{ needs\.prepare\.outputs\.sha \}\}$/gm)!.length, checkouts - 1);
+  assert.equal(ci.match(/^          ref: \$\{\{ inputs\.ref \}\}$/gm)!.length, ci.match(/actions\/checkout@/g)!.length);
+  assert.match(ci, /^    inputs:\n      # [^\n]*\n      ref:\n/m);
+  for (const job of ['identity', 'package-linux', 'package-windows', 'assemble'])
+    assert.match(release.slice(release.indexOf(`\n  ${job}:`)), /RELEASE_COMMIT: \$\{\{ needs\.prepare\.outputs\.sha \}\}\n\s+RELEASE_REF: \$\{\{ needs\.prepare\.outputs\.ref \}\}\n\s+PUBLISH_REQUESTED: \$\{\{ needs\.prepare\.outputs\.publish \}\}/);
+  assert.match(release, /^    if: needs\.prepare\.outputs\.publish == 'true'$/m);
+  assert.match(release, /^  group: \$\{\{ \(github\.event_name == 'push' \|\| inputs\.publish\) && 'release-publish' \|\| /m);
+  assert.match(release, /cancel-in-progress: false/);
+  assert.match(release, /^        if: steps\.plan\.outputs\.mode == 'bump'$/m);
+  // Only `prepare` (commit/tag/push) and `publish` may write.
+  for (const job of ['prepare', 'publish']) {
+    const start = release.indexOf(`\n  ${job}:`);
+    const from = start + job.length + 4;
+    const next = release.slice(from).search(/^  [\w-]+:$/m);
+    assert.match(release.slice(start, next < 0 ? undefined : from + next), /permissions:\n      contents: write/);
+  }
+  assert.doesNotMatch(release, /--force|\+refs|push -f/);
   assert.ok(ci.indexOf('- run: npm run build') < ci.indexOf('- run: npm run test:e2e'));
-  assert.equal((release.match(/contents: write/g) ?? []).length, 1);
+  assert.equal((release.match(/contents: write/g) ?? []).length, 2);
   assert.doesNotMatch(ci, /contents: write/);
   assert.match(release, /^permissions:\n  contents: read$/m);
   assert.match(ci, /^permissions:\n  contents: read$/m);
