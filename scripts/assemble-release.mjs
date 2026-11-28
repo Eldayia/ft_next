@@ -152,10 +152,22 @@ export function validateDraft(release, {version, commit, body, filenames}) {
     new Set(release.assets.map(asset => asset.name)).size === release.assets.length, 'Unexpected draft assets');
 }
 
+// A tag created by the same workflow run is not the triggering ref: the release
+// job then passes it explicitly. It is only honoured for a main dispatch and
+// only as a stable-looking tag; verifyIdentity still pins it to package.json
+// and to the remote tag commit.
+export function resolveReleaseRef({releaseRef, githubRef, eventName}) {
+  if (!releaseRef || releaseRef === githubRef) return githubRef;
+  check(/^refs\/tags\/v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(releaseRef) &&
+    githubRef === 'refs/heads/main' && eventName === 'workflow_dispatch', 'Unauthorized release ref override');
+  return releaseRef;
+}
+
 async function guard() {
   const {version} = JSON.parse(await readFile(path.join(repo, 'package.json'), 'utf8'));
   const commit = process.env.RELEASE_COMMIT;
-  const ref = process.env.GITHUB_REF;
+  const ref = resolveReleaseRef({releaseRef: process.env.RELEASE_REF, githubRef: process.env.GITHUB_REF,
+    eventName: process.env.GITHUB_EVENT_NAME});
   const publish = process.env.PUBLISH_REQUESTED;
   check(publish === 'true' || publish === 'false', 'PUBLISH_REQUESTED must be true or false');
   const {stdout} = await exec('git', ['rev-parse', 'HEAD'], {cwd: repo});

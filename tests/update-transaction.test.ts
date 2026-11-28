@@ -412,7 +412,11 @@ async function waitOwnedPidExit(pid: number, timeoutMs = 10_000) {
       try {
         const status = await readFile(`/proc/${pid}/stat`, 'utf8');
         if (status.slice(status.lastIndexOf(')') + 2).startsWith('Z ')) return;
-      } catch (error: any) { if (error.code === 'ENOENT') return; throw error; }
+      } catch (error: any) {
+        // The process may vanish between kill(0) and the read: ENOENT or ESRCH.
+        if (error.code === 'ENOENT' || error.code === 'ESRCH') return;
+        throw error;
+      }
     }
     await delay(25);
   }
@@ -558,7 +562,7 @@ test('real helper waits beyond 200ms for runtime-owning parent exit, then superv
     assert.equal(await bridge.closed, 0, bridge.errors());
     const diagnostic = () => fixtureDiagnostics(f.root, f.jobId, ownedHelperPid);
     try { await waitOwnedPidExit(ownedHelperPid!); }
-    catch (error) { throw new Error(`Helper must terminate before survival checks: ${await diagnostic()}`, {cause: error}); }
+    catch (error) { throw new Error(`Helper must terminate before survival checks (${(error as Error).message}): ${await diagnostic()}`, {cause: error}); }
     let receipt;
     try { receipt = JSON.parse(await readFile(path.join(f.root, '.local/helper-exit.json'), 'utf8')); }
     catch (error) { throw new Error(`Missing normal helper exit receipt: ${await diagnostic()}`, {cause: error}); }

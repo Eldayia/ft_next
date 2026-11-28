@@ -1,38 +1,94 @@
 name: Portable and installable release
 
+# Three ways in, one pipeline:
+#  - push of a stable tag vX.Y.Z (historical path, the tag already exists);
+#  - dispatch on main with publish=true: `prepare` computes the version, commits
+#    package.json/package-lock.json, tags and pushes, then THIS run tests,
+#    packages and publishes that exact commit (a push made with GITHUB_TOKEN
+#    never triggers another workflow);
+#  - dispatch with publish=false (any branch): validation and artifacts only,
+#    no commit, no tag; dispatch on an existing tag with publish=true republishes it.
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publier la release du tag existant sélectionné (sinon validation et artefacts uniquement)'
+        description: 'Publier (depuis main : calcule la version, commit, tag puis publie ; depuis un tag existant : republie ce tag). Sinon validation et artefacts uniquement'
         required: true
         type: boolean
         default: false
+      bump:
+        description: 'Niveau d''incrément depuis main avec publish=true (ignoré si une version est donnée)'
+        required: true
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      version:
+        description: 'Version stable X.Y.Z explicite (optionnelle, strictement supérieure à l''actuelle ; main + publish=true uniquement)'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  # One publishing release at a time, whatever its ref; validations only
+  # serialize per ref.
+  group: ${{ (github.event_name == 'push' || inputs.publish) && 'release-publish' || format('release-validate-{0}', github.ref) }}
   cancel-in-progress: false
 
-env:
-  RELEASE_COMMIT: ${{ github.sha }}
-  PUBLISH_REQUESTED: ${{ github.event_name == 'push' || inputs.publish }}
-
 jobs:
+  # Decides the release target. Only job besides `publish` with write access;
+  # it writes (commit, tag, push) solely for a main dispatch with publish=true.
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.bump.outputs.sha || steps.plan.outputs.sha }}
+      ref: ${{ steps.bump.outputs.ref || steps.plan.outputs.ref }}
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      # Credentials stay persisted: the atomic push of commit and tag needs them.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.23.5
+      - name: Plan the release (version, mode, publication) without writing
+        id: plan
+        env:
+          RELEASE_BUMP: ${{ inputs.bump }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_PUBLISH: ${{ inputs.publish }}
+        run: node scripts/prepare-release.mjs plan
+      - name: Commit the version, tag it and push both atomically (never forced)
+        id: bump
+        if: steps.plan.outputs.mode == 'bump'
+        env:
+          RELEASE_NEW_VERSION: ${{ steps.plan.outputs.version }}
+        run: node scripts/prepare-release.mjs bump
+
   # Cheap guard first: a bad tag/version fails before an hour of tests.
   identity:
+    needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    env:
+      RELEASE_COMMIT: ${{ needs.prepare.outputs.sha }}
+      RELEASE_REF: ${{ needs.prepare.outputs.ref }}
+      PUBLISH_REQUESTED: ${{ needs.prepare.outputs.publish }}
     outputs:
       version: ${{ steps.identity.outputs.version }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
+          ref: ${{ needs.prepare.outputs.sha }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.23.5
@@ -42,20 +98,26 @@ jobs:
 
   # The full Linux suite (unit + E2E) and the Windows portable tests, shared with CI.
   tests:
-    needs: identity
+    needs: [prepare, identity]
     uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
 
   package-linux:
-    needs: [identity, tests]
+    needs: [prepare, identity, tests]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
+      RELEASE_COMMIT: ${{ needs.prepare.outputs.sha }}
+      RELEASE_REF: ${{ needs.prepare.outputs.ref }}
+      PUBLISH_REQUESTED: ${{ needs.prepare.outputs.publish }}
       OUTPUT_DIR: release-linux
       VERSION: ${{ needs.identity.outputs.version }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
+          ref: ${{ needs.prepare.outputs.sha }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.23.5
@@ -80,10 +142,13 @@ jobs:
           if-no-files-found: error
 
   package-windows:
-    needs: [identity, tests]
+    needs: [prepare, identity, tests]
     runs-on: windows-2025
     timeout-minutes: 40
     env:
+      RELEASE_COMMIT: ${{ needs.prepare.outputs.sha }}
+      RELEASE_REF: ${{ needs.prepare.outputs.ref }}
+      PUBLISH_REQUESTED: ${{ needs.prepare.outputs.publish }}
       OUTPUT_DIR: release-windows
       VERSION: ${{ needs.identity.outputs.version }}
     steps:
@@ -92,6 +157,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
+          ref: ${{ needs.prepare.outputs.sha }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.23.5
@@ -124,13 +190,18 @@ jobs:
           if-no-files-found: error
 
   assemble:
-    needs: [package-linux, package-windows]
+    needs: [prepare, package-linux, package-windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    env:
+      RELEASE_COMMIT: ${{ needs.prepare.outputs.sha }}
+      RELEASE_REF: ${{ needs.prepare.outputs.ref }}
+      PUBLISH_REQUESTED: ${{ needs.prepare.outputs.publish }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
+          ref: ${{ needs.prepare.outputs.sha }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.23.5
@@ -166,9 +237,8 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [package-linux, package-windows, assemble]
-    # A publish=true branch dispatch fails the guards, rather than skipping validation.
-    if: startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || inputs.publish)
+    needs: [prepare, package-linux, package-windows, assemble]
+    if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -177,6 +247,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
+          ref: ${{ needs.prepare.outputs.sha }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.23.5
@@ -187,5 +258,7 @@ jobs:
       - name: Verify exact assets, safely resume matching draft, read back uploads, then publish
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ needs.prepare.outputs.sha }}
+          RELEASE_REF: ${{ needs.prepare.outputs.ref }}
           PUBLISH_REQUESTED: 'true'
         run: node scripts/assemble-release.mjs publish --release-dir release-final
