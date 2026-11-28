@@ -1,0 +1,74 @@
+import {Router} from 'express';
+import {requireUser} from './auth.js';
+import {readState,mutate} from './store.js';
+import {exercises,exerciseById} from '../../content/exercises.js';
+import {skills} from '../../content/skills.js';
+import {startSession,nextSessionAttempt,finishSession,postMortem} from '../core/sessions.js';
+import {examProfile} from '../../content/exam-profiles.js';
+import {lessons,lessonForSkills} from '../../content/lessons.js';
+import {refresh,color,unlocked,hardEligible,isDue,isWeak,progress,startAttempt,finishAttempt,event,choose,iso} from '../core/engine.js';
+import {runCode,sourceHash} from './runner.js';
+import {exportFile,importedState} from './backup.js';
+import type {LearnerState,Attempt,Mode} from '../core/types.js';
+export const routes=Router();routes.use(requireUser);
+const fail=(message:string,status=400)=>Object.assign(new Error(message),{status});
+export function noSimulation(s:LearnerState){if(s.sessions.some(x=>x.kind==='simulation'&&!x.finishedAt))throw fail('Termine la simulation pour retrouver les aides et l’entraînement.');}
+function attempt(s:LearnerState,id:string){const a=s.attempts.find(a=>a.id===id);if(!a)throw fail('Tentative introuvable.',404);return a;}
+function active(s:LearnerState,id:string){const a=attempt(s,id);if(a.status!=='active')throw fail('Cette tentative est terminée.');return a;}
+function cleanRun(r:any){return {...r,cases:r.cases.map((c:any)=>c.hidden?{name:'Test caché',hidden:true,passed:c.passed,exitCode:c.exitCode,error:c.error}:c)};}
+export function publicAttempt(s:LearnerState,a:Attempt){const simulation=s.sessions.find(x=>x.id===a.sessionId&&x.kind==='simulation'&&!x.finishedAt);const sealed=simulation||(a.mode==='timed_hard'&&a.status==='active');return {...a,runs:sealed?a.runs.map(r=>({id:r.id,at:r.at,received:true})):a.runs.map(cleanRun),correct:sealed?null:a.correct};}
+export function snapshot(s:LearnerState){const sim=s.sessions.find(x=>x.kind==='simulation'&&!x.finishedAt);const simIds=s.attempts.filter(a=>a.sessionId===sim?.id).map(a=>a.id);return {...s,recommendation:sim?null:s.recommendation,events:sim?s.events.filter(e=>!simIds.includes(e.data.attemptId as string)):s.events,examProfile,lessons:lessons.map(({sections,...l})=>({...l,sectionCount:sections.length,viewed:!!s.lessonsViewed[l.id]})),postMortems:s.sessions.filter(x=>x.finishedAt).map(x=>postMortem(s,x)),attempts:s.attempts.map(a=>publicAttempt(s,a)),progress:progress(s),skills:skills.map(x=>({...x,...s.mastery[x.id],color:color(s.mastery[x.id])})),catalog:exercises.map(({harness,solution,hints,testCases,...e})=>({...e,lessonId:lessonForSkills(e.skills)?.id,tests:testCases.filter(t=>!t.hidden),hiddenCount:testCases.filter(t=>t.hidden).length,unlocked:unlocked(s,exerciseById(e.id)),hardEligible:hardEligible(s,exerciseById(e.id)),due:isDue(s,exerciseById(e.id)),weak:isWeak(s,exerciseById(e.id)),color:color(s.mastery[e.skills[0]])})),serverNow:Date.now()};}
+routes.get('/state',async(req,res)=>{res.json(snapshot(await readState(req.user!.id)));});
+routes.post('/select',async(req,res)=>{const s=await readState(req.user!.id);noSimulation(s);res.json({exerciseId:choose(s,req.body.kind).id});});
+routes.post('/attempts',async(req,res)=>{
+ const modes:Mode[]=['free','timed_normal','timed_hard'];if(!modes.includes(req.body.mode))throw fail('Mode invalide.');
+ const data=await mutate(req.user!.id,s=>{noSimulation(s);if(s.sessions.some(x=>!x.finishedAt))throw fail('Termine d’abord la session en cours.');const existing=s.attempts.find(a=>a.status==='active');if(existing)return {attempt:publicAttempt(s,existing),resumed:true};const a=startAttempt(s,exerciseById(req.body.exerciseId),req.body.mode);return {attempt:publicAttempt(s,a)};});res.json(data);
+});
+routes.post('/attempts/:id/draft',async(req,res)=>{
+ if(typeof req.body.code!=='string'||req.body.code.length>60000)throw fail('Le code doit contenir au maximum 60 000 caractères.');
+ const saved=await mutate(req.user!.id,s=>{const a=attempt(s,req.params.id as string);if(a.status!=='active')return false;if(a.running)throw fail('Compilation en cours.');a.code=req.body.code;return true;});res.json({saved,finished:!saved});
+});
+routes.post('/attempts/:id/help',async(req,res)=>{
+ res.json(await mutate(req.user!.id,s=>{noSimulation(s);const a=active(s,req.params.id as string);if(a.mode==='timed_hard')throw fail('Aucune aide pendant le mode Hard.');const e=exerciseById(a.exerciseId);if(req.body.solution===true){a.helpLevel=5;a.firstHelpAt??=iso();event(s,'solution_requested',{attemptId:a.id});return {level:5,text:e.solution};}a.helpLevel=Math.min(4,a.helpLevel+1);a.firstHelpAt??=iso();event(s,'hint_requested',{attemptId:a.id,level:a.helpLevel});return {level:a.helpLevel,text:e.hints[a.helpLevel-1]};}));
+});
+routes.post('/attempts/:id/run',async(req,res)=>{
+ if(typeof req.body.code!=='string'||req.body.code.length>60000)throw fail('Code invalide.');
+ const a=await mutate(req.user!.id,s=>{const a=active(s,req.params.id as string);if(a.running)throw fail('Une compilation est déjà en cours.');if(a.mode==='timed_hard'&&Date.now()>Date.parse(a.startedAt)+a.timeTargetSeconds!*1000)throw fail('Le délai Hard est terminé. Termine la tentative pour voir le bilan.');a.code=req.body.code;a.running=true;return a;});
+ try{const result=await runCode(exerciseById(a.exerciseId),a.code);result.sourceHash=sourceHash(a.code);const data=await mutate(req.user!.id,s=>{const current=attempt(s,a.id);current.running=false;current.runs.push(result);event(s,'code_run',{attemptId:a.id,runId:result.id,mode:a.mode,...(a.mode==='simulation'?{}:{correct:result.correct,category:result.category})});return publicAttempt(s,current);});res.json({attempt:data});
+ }catch(e){await mutate(req.user!.id,s=>{attempt(s,a.id).running=false;});throw e;}
+});
+routes.post('/attempts/:id/finish',async(req,res)=>{
+ res.json(await mutate(req.user!.id,s=>{const a=attempt(s,req.params.id as string);if(a.status==='finished')return {attempt:publicAttempt(s,a)};if(a.running)throw fail('Compilation en cours.');if(!req.body.abandon&&a.runs.length&&a.runs.at(-1)?.sourceHash!==sourceHash(a.code))throw fail('Le code a changé : compile-le avant de terminer.');if(!a.runs.length&&!req.body.abandon)throw fail('Compile ton code avant de terminer, ou abandonne la tentative.');a.abandoned=!!req.body.abandon;finishAttempt(s,a,Date.now(),a.mode==='simulation');return {attempt:publicAttempt(s,a)};}));
+});
+
+routes.post('/sessions',async(req,res)=>{
+ if(!['sprint','simulation'].includes(req.body.kind))throw fail('Type de session invalide.');
+ res.json(await mutate(req.user!.id,s=>({session:startSession(s,req.body.kind)})));
+});
+routes.post('/sessions/:id/next',async(req,res)=>{
+ res.json(await mutate(req.user!.id,s=>{const session=s.sessions.find(x=>x.id===req.params.id);if(!session)throw fail('Session introuvable.',404);const a=nextSessionAttempt(s,session);return {attempt:a?publicAttempt(s,a):null};}));
+});
+routes.post('/sessions/:id/finish',async(req,res)=>{
+ res.json(await mutate(req.user!.id,s=>{const session=s.sessions.find(x=>x.id===req.params.id);if(!session)throw fail('Session introuvable.',404);finishSession(s,session);return postMortem(s,session);}));
+});
+
+function noAssistance(s:LearnerState){noSimulation(s);if(s.attempts.some(a=>a.mode==='timed_hard'&&a.status==='active'))throw fail('Les leçons sont disponibles après la tentative Hard.');}
+routes.get('/lessons/:id',async(req,res)=>{const s=await readState(req.user!.id);noAssistance(s);const lesson=lessons.find(l=>l.id===req.params.id);if(!lesson)throw fail('Leçon introuvable.',404);res.json(lesson);});
+routes.post('/lessons/:id/viewed',async(req,res)=>{await mutate(req.user!.id,s=>{noAssistance(s);if(!lessons.some(l=>l.id===req.params.id))throw fail('Leçon introuvable.',404);s.lessonsViewed[req.params.id as string]=iso();event(s,'lesson_viewed',{lessonId:req.params.id});});res.json({viewed:true});});
+
+routes.get('/export',async(req,res)=>{
+ const state=await readState(req.user!.id);const day=new Date().toISOString().slice(0,10);
+  const name=`Ft_Next-${req.user!.username}-${day}.json`;
+  res.setHeader('Content-Disposition',`attachment; filename="Ft_Next-progression-${day}.json"; filename*=UTF-8''${encodeURIComponent(name)}`);
+ res.json(exportFile(req.user!.username,state));
+});
+routes.post('/import',async(req,res)=>{
+ const imported=importedState(req.body);
+ await mutate(req.user!.id,s=>{for(const key of Object.keys(s))delete (s as any)[key];Object.assign(s,imported);});
+ res.json({imported:true,attempts:imported.attempts.length});
+});
+routes.post('/profile',async(req,res)=>{
+ const date=req.body.targetDate;
+ if(date!==null&&(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||Number.isNaN(Date.parse(date))))throw fail('Date d’examen invalide.');
+ await mutate(req.user!.id,s=>{s.profile.targetDate=date;event(s,'profile_updated',{targetDate:date});refresh(s);});res.json({targetDate:date});
+});

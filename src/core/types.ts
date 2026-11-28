@@ -1,0 +1,17 @@
+export type Mode='free'|'timed_normal'|'timed_hard'|'simulation';
+export type Skill={id:string;title:string;prerequisites:string[];importance:number;seen:boolean;fragile?:boolean};
+export type Mastery={skillId:string;masteryProbability:number;uncertainty:number;retention:number;transfer:number;robustness:number;automation:number;lastPracticedAt:string|null;attemptCount:number;successCount:number;recentFailures:number;successfulDays:string[]};
+export type Memory={skillId:string;reviewDueAt:string|null;stability:number;lastSuccessfulRecall:string|null};
+export type ErrorType='compile_error'|'prototype_error'|'wrong_output'|'timeout'|'runtime_error'|'segfault'|'logical_error'|'edge_case'|'memory_error'|'formatting_error'|'test_failure'|'forbidden_function';
+export type CaseResult={name:string;hidden:boolean;passed:boolean;expected?:string;actual?:string;stderr?:string;exitCode:number;error?:ErrorType};
+export type Run={sourceHash?:string;id:string;at:string;correct:boolean;category:ErrorType|null;compileOutput:string;cases:CaseResult[]};
+export type Attempt={id:string;exerciseId:string;exerciseVersion:number;mode:Mode;startedAt:string;finishedAt:string|null;durationSeconds:number;timeTargetSeconds:number|null;withinTargetTime:boolean|null;timerExpired:boolean;code:string;helpLevel:number;firstHelpAt:string|null;runs:Run[];correct:boolean|null;status:'active'|'finished';sessionId:string|null;applied:boolean;abandoned?:boolean;running?:boolean};
+export type Evidence={id:string;attemptId:string;skillId:string;at:string;correct:boolean;strength:number;mode:Mode;delayedRecall:boolean;withinTargetTime:boolean|null};
+export type Mistake={type:ErrorType;skillId:string;count:number;firstSeenAt:string;lastSeenAt:string;contexts:string[]};
+export type LearningSession={id:string;kind:'sprint'|'simulation';profileVersion:number;exerciseIds:string[];attemptIds:string[];startedAt:string;finishedAt:string|null;timeTargetSeconds:number;score:number|null};
+export type Event={id:string;at:string;type:string;data:Record<string,unknown>};
+export type Recommendation={exerciseId:string;mode:Mode;mainFactor:string;skills:string[];reasonText:string;lessonId?:string;priority:number;generatedAt:string};
+export type LearnerState={schemaVersion:1;profile:{name:string;goal:number;examHistory:number[];targetDate:string|null};mastery:Record<string,Mastery>;memory:Record<string,Memory>;attempts:Attempt[];evidence:Evidence[];mistakes:Mistake[];sessions:LearningSession[];events:Event[];lessonsViewed:Record<string,string>;recommendation:Recommendation|null};
+export type TestCase={name:string;args:string[];expected:string;hidden:boolean};
+export type Exercise={id:string;slug:string;title:string;statement:string;prototype:string;starter:string;category:string;difficulty:number;estimatedMinutes:number;skills:string[];prerequisites:string[];expectedFiles:string[];allowedFunctions:string[];testCases:TestCase[];harness:string;normalTimeTarget:number;hardTimeTarget:number;sourceType:'original'|'official'|'community'|'user_confirmed'|'inferred';source:string;license:string;examRelevance:number;version:number;available:boolean;hints:string[];solution:string};
+export type Lesson={id:string;slug:string;title:string;skillIds:string[];prerequisites:string[];summary:string;version:number;exerciseId:string;sections:{title:string;code:string;explanation:string;lineExplanations:{line:number;text:string}[];steps:{state:string;explanation:string}[]}[]};

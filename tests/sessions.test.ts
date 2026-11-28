@@ -1,0 +1,33 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';
+import {seed,startAttempt,finishAttempt} from '../src/core/engine.js';import {startSession,finishSession,nextSessionAttempt,reconcileClocks,postMortem,pickSimulation,simulationScore,pickSprint,SPRINT_BUDGET_SECONDS,recurringMistakes} from '../src/core/sessions.js';import {exerciseById} from '../content/exercises.js';
+test('Sprint partagé : 3 à 6 exercices, preuves immédiates, bilan réel',()=>{const s=seed(),session=startSession(s,'sprint');assert.ok(session.exerciseIds.length>=3&&session.exerciseIds.length<=6);const a=s.attempts[0];a.runs.push({id:'r',at:a.startedAt,correct:true,category:null,compileOutput:'',cases:[]});finishAttempt(s,a);assert.ok(s.evidence.length);assert.equal(nextSessionAttempt(s,session)?.exerciseId,session.exerciseIds[1]);finishSession(s,session);assert.equal(postMortem(s,session).attempts.length,2);});
+test('simulation : aucune preuve pendant le chrono, réinjection exactement une fois',()=>{const s=seed(),session=startSession(s,'simulation'),a=s.attempts[0];a.runs.push({id:'r',at:a.startedAt,correct:true,category:null,compileOutput:'',cases:[]});finishAttempt(s,a,Date.now(),true);assert.equal(s.evidence.length,0);finishSession(s,session);assert.equal(session.exerciseIds.length,5);assert.equal(session.score,10);assert.ok(s.evidence.length);const count=s.evidence.length;finishSession(s,session);assert.equal(s.evidence.length,count);});
+test('horloges sans pause : Normal continue, Hard termine, simulation expire',()=>{const t=Date.now(),s=seed(t);const a=startAttempt(s,exerciseById('ft_strlen'),'timed_normal',null,t);reconcileClocks(s,t+400000);assert.equal(a.status,'active');assert.equal(a.timerExpired,true);finishAttempt(s,a,t+400000);for(const m of Object.values(s.mastery)){m.successCount=3;m.masteryProbability=.9;m.recentFailures=0;}const hard=startAttempt(s,exerciseById('ft_strlen'),'timed_hard',null,t+500000);reconcileClocks(s,t+900000);assert.equal(hard.status,'finished');assert.equal(hard.withinTargetTime,false);const sim=startSession(s,'simulation',t+1000000);reconcileClocks(s,t+1000000+10800000);assert.ok(sim.finishedAt);assert.equal(sim.score,0);});
+test('simulation : un exercice par niveau, sujets récents évités, points progressifs',()=>{
+  const s=seed(),first=startSession(s,'simulation',Date.now(),()=>0);
+  assert.deepEqual(first.exerciseIds.map(id=>exerciseById(id).difficulty),[1,2,3,4,5]);
+  finishSession(s,first);
+  const second=pickSimulation(s,()=>0);
+  assert.ok(second.every(id=>!first.exerciseIds.includes(id)));
+  const [l1,l2,l3,l4,l5]=first.exerciseIds;
+  assert.equal(simulationScore(first,[{exerciseId:l1,correct:true},{exerciseId:l2,correct:true},{exerciseId:l3,correct:false},{exerciseId:l4,correct:null},{exerciseId:l5,correct:true}]),55);
+});
+test('Sprint : budget d’environ vingt minutes, entre 3 et 6 exercices',()=>{
+  const s=seed(),ids=pickSprint(s);
+  assert.ok(ids.length>=3&&ids.length<=6,String(ids.length));
+  const total=ids.reduce((n,id)=>n+exerciseById(id).normalTimeTarget,0);
+  if(ids.length>3)assert.ok(total<=SPRINT_BUDGET_SECONDS,String(total));
+  assert.equal(new Set(ids).size,ids.length);
+});
+test('post-mortem : erreurs répétées de la session, une par type, avec leçon',()=>{
+  const s=seed(),fail=(sessionId:string|null)=>{const a=startAttempt(s,exerciseById('ft_strlen'),'free',sessionId);a.runs.push({id:'r'+a.id,at:a.startedAt,correct:false,category:'edge_case',compileOutput:'',cases:[]});finishAttempt(s,a);return a;};
+  fail(null);
+  const session=startSession(s,'sprint');s.attempts.filter(a=>a.sessionId===session.id&&a.status==='active').forEach(a=>{a.status='finished';a.finishedAt=a.startedAt;});
+  assert.deepEqual(recurringMistakes(s,session),[]);
+  fail(session.id);
+  const recurring=recurringMistakes(s,session);
+  assert.equal(recurring.length,1);
+  assert.equal(recurring[0].type,'edge_case');
+  assert.ok(recurring[0].count>=2);
+  assert.equal(recurring[0].lessonId,'strings');
+});
