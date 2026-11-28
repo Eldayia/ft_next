@@ -30,7 +30,7 @@ async function assertNoApplicationHomeData(home: string) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT' && relative === '.') return;
       throw error;
     }
-    const kind = info.isSymbolicLink() ? 'link' : info.isDirectory() ? 'directory' : 'file';
+    const kind = info.isSymbolicLink() ? 'link' : info.isDirectory() ? 'directory' : info.isFile() ? 'file' : 'other';
     tree.push({ path: relative, kind });
     if (kind === 'directory') {
       for (const name of (await readdir(file)).sort())
@@ -39,23 +39,34 @@ async function assertNoApplicationHomeData(home: string) {
   }
   await visit(home, '.', 0);
   // Inno's GetShellFolder calls SHGetFolderPath/SHGetKnownFolderPath with the
-  // CREATE flag, even when no app shortcut is requested. Permit only empty
-  // standard shell scaffolding, not arbitrary directories or any file/link.
+  // CREATE flag even without shortcuts. Native CI also observed Explorer caches
+  // and Start Menu desktop.ini files. Permit only these exact regular files.
   const shellLeaves = ['Desktop', 'Documents', 'Favorites', 'Saved Games', 'AppData/LocalLow', 'LocalLow'];
-  for (const local of ['Local', 'AppData/Local'])
-    shellLeaves.push(`${local}/Programs/Common`, `${local}/Microsoft/Windows/Fonts`);
-  for (const roaming of ['Roaming', 'AppData/Roaming'])
-    for (const leaf of ['Start Menu/Programs/Startup', 'SendTo', 'Templates', 'Recent'])
-      shellLeaves.push(`${roaming}/Microsoft/Windows/${leaf}`);
-  const allowed = new Set(['.']);
-  for (const leaf of shellLeaves) {
+  const allowedDirectories = new Set<string>(['.']);
+  const allowedFiles = new Set<string>();
+  function allowDirectoryTree(leaf: string) {
     const parts = leaf.split('/');
     for (let count = 1; count <= parts.length; count++)
-      allowed.add(parts.slice(0, count).join('/').toLowerCase());
+      allowedDirectories.add(parts.slice(0, count).join('/').toLowerCase());
+  }
+  for (const leaf of shellLeaves) allowDirectoryTree(leaf);
+  for (const local of ['Local', 'AppData/Local']) {
+    for (const leaf of ['Programs/Common', 'Microsoft/Windows/Fonts', 'Microsoft/Windows/Explorer', 'Microsoft/Windows/Caches'])
+      allowDirectoryTree(`${local}/${leaf}`);
+    for (const suffix of ['1280', '16', '1920', '256', '2560', '32', '48', '768', '96', 'custom_stream', 'exif', 'idx', 'sr', 'wide', 'wide_alternate'])
+      allowedFiles.add(`${local}/Microsoft/Windows/Explorer/iconcache_${suffix}.db`.toLowerCase());
+  }
+  for (const roaming of ['Roaming', 'AppData/Roaming']) {
+    for (const leaf of ['Start Menu/Programs/Startup', 'SendTo', 'Templates', 'Recent'])
+      allowDirectoryTree(`${roaming}/Microsoft/Windows/${leaf}`);
+    for (const leaf of ['Start Menu', 'Start Menu/Programs'])
+      allowedFiles.add(`${roaming}/Microsoft/Windows/${leaf}/desktop.ini`.toLowerCase());
   }
   const diagnostic = `Arbre HOME synthétique (max. 64 entrées, profondeur 8, sans contenu) : ${JSON.stringify({ tree, truncated })}`;
   assert.equal(truncated, false, diagnostic);
-  assert.deepEqual(tree.filter(entry => entry.kind !== 'directory' || !allowed.has(entry.path.toLowerCase())), [], diagnostic);
+  assert.deepEqual(tree.filter(entry => entry.kind === 'directory'
+    ? !allowedDirectories.has(entry.path.toLowerCase())
+    : entry.kind === 'file' ? !allowedFiles.has(entry.path.toLowerCase()) : true), [], diagnostic);
   return diagnostic;
 }
 
@@ -447,26 +458,62 @@ test('contrat setup isolé : /DIR effectif partout, /NOSHORTCUTS transmis, ancie
   assert.doesNotMatch(inno, /WizardDirValue|\{app\}\\launch\.cmd|--target "' \+ ExpandConstant\('\{localappdata\}/);
 });
 
-test('invariant HOME Inno : seuls les dossiers shell vides sont tolérés, aucun fichier ou dossier applicatif', async t => {
+test('invariant HOME Inno : accepte l’arbre Windows observé et ses préfixes alternatifs', async t => {
+  const { temporary } = await fixture(t);
+  for (const [local, roaming] of [['AppData/Local', 'AppData/Roaming'], ['Local', 'Roaming']]) {
+    const home = path.join(temporary, local === 'Local' ? 'profil alternatif' : 'profil observé');
+    const explorer = `${local}/Microsoft/Windows/Explorer`;
+    const files = ['1280', '16', '1920', '256', '2560', '32', '48', '768', '96', 'custom_stream', 'exif', 'idx', 'sr', 'wide', 'wide_alternate']
+      .map(suffix => `${explorer}/iconcache_${suffix}.db`);
+    files.push(`${roaming}/Microsoft/Windows/Start Menu/desktop.ini`,
+      `${roaming}/Microsoft/Windows/Start Menu/Programs/desktop.ini`);
+    for (const relative of files) {
+      const file = path.join(home, relative);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, 'fixture métadonnée OS');
+    }
+    await mkdir(path.join(home, 'Local/Microsoft/Windows/Caches'), { recursive: true });
+    await mkdir(path.join(home, local, 'Microsoft/Windows/Caches'), { recursive: true });
+    await assertNoApplicationHomeData(home);
+  }
+});
+
+test('invariant HOME Inno : refuse fichiers applicatifs, métadonnées inconnues/mal placées et dossiers applicatifs', async t => {
   const { temporary } = await fixture(t);
   const home = path.join(temporary, 'profil synthétique');
   await assertNoApplicationHomeData(home);
   const shell = path.join(home, 'Roaming', 'Microsoft', 'Windows', 'Start Menu', 'Programs');
   await mkdir(shell, { recursive: true });
   await assertNoApplicationHomeData(home);
-  const unexpected = [
-    path.join(shell, 'Ft_Next.lnk'), path.join(home, 'Local', 'installer.log'),
-    path.join(home, 'Local', 'NextFriends', 'bootstrap.mjs'),
-  ];
-  for (const file of unexpected) {
+  const unexpected = ['Roaming/Microsoft/Windows/Start Menu/Programs/Ft_Next.lnk',
+    'Local/installer.log', '.env', '.local/db.json', 'Local/NextFriends/bootstrap.mjs',
+    'Local/Microsoft/Windows/Explorer/iconcache_unknown.db', 'Local/Microsoft/Windows/Explorer/iconcache_secret.db',
+    'desktop.ini', 'Roaming/Microsoft/Windows/Start Menu/Programs/Programs/desktop.ini'];
+  for (const [index, relative] of unexpected.entries()) {
+    const isolated = path.join(temporary, `profil refusé ${index}`);
+    const file = path.join(isolated, relative);
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, 'fixture');
-    await assert.rejects(assertNoApplicationHomeData(home),
+    await assert.rejects(assertNoApplicationHomeData(isolated),
       (error: Error) => error.message.includes('Arbre HOME synthétique') && error.message.includes(path.basename(file)));
-    await rm(file);
   }
   // Even an empty accidental default installation directory is forbidden.
+  await mkdir(path.join(home, 'Local', 'NextFriends'), { recursive: true });
   await assert.rejects(assertNoApplicationHomeData(home), /NextFriends/);
+});
+
+test('invariant HOME Inno : refuse un lien même sous un nom de métadonnée autorisé', async t => {
+  const { temporary } = await fixture(t);
+  const home = path.join(temporary, 'profil lien');
+  const privateDirectory = path.join(temporary, 'répertoire privé');
+  const file = path.join(home, 'Local/Microsoft/Windows/Explorer/iconcache_16.db');
+  await mkdir(privateDirectory);
+  await writeFile(path.join(privateDirectory, '.env'), 'CONTENU PRIVE NON LU');
+  await mkdir(path.dirname(file), { recursive: true });
+  await symlink(privateDirectory, file, process.platform === 'win32' ? 'junction' : 'dir');
+  await assert.rejects(assertNoApplicationHomeData(home), (error: Error) =>
+    error.message.includes('Arbre HOME synthétique') && error.message.includes('iconcache_16.db') &&
+    error.message.includes('link') && !error.message.includes('CONTENU PRIVE NON LU'));
 });
 
 test('Windows natif avec Inno : /DIR temporaire et /NOSHORTCUTS, refus de cible existante', { skip: process.platform !== 'win32' }, async t => {
