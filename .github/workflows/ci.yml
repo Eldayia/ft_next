@@ -89,5 +89,6 @@ jobs:
           tests/update-ui.test.ts
           tests/theme.test.ts
           tests/navigation.test.ts
+          tests/catalog-filters.test.ts
           tests/release-packaging.test.ts
           tests/release-workflow.test.ts
