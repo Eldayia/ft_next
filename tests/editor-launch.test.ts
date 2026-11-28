@@ -82,7 +82,7 @@ test('ordre de détection du terminal',()=>{
   assert.equal(detectTerminal(linux([],{TERMINAL:'a b'})),null);
   assert.equal(detectTerminal(linux(['/usr/bin/kitty'],{}),['/opt/term','--flag'])?.bin??null,null);
   const custom=detectTerminal(linux(['/opt/term','/usr/bin/kitty']),['/opt/term','--flag'])!;
-  assert.deepEqual([custom.bin,...custom.wrap(['vim','x'],'/d')],['/opt/term','vim','x'].toSpliced(1,0,'--flag'));
+  assert.deepEqual([custom.bin,...custom.wrap(['vim','x'],'/d')],['/opt/term','--flag','vim','x']);
 });
 
 test('Linux sans DISPLAY ni WAYLAND_DISPLAY : tout est indisponible',()=>{
