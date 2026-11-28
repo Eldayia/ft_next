@@ -76,7 +76,8 @@ const containerfile=path.join(root,'scripts','Containerfile.runner');
 // runner.ts reads this image reference from .local/runner-image; keep the
 // technical image tag stable to preserve existing installations.
 const imageTag='localhost/next-friends-runner:1';
-const rebuild=!existsSync(imageFile)||statSync(imageFile).mtimeMs<statSync(containerfile).mtimeMs;
+function imageExists(){try{run(['image','exists',imageTag]);return true;}catch{return false;}}
+const rebuild=!existsSync(imageFile)||statSync(imageFile).mtimeMs<statSync(containerfile).mtimeMs||!imageExists();
 if(rebuild){
   run(['build','-t',imageTag,'-f',containerfile,path.join(root,'scripts')]);
   writeFileSync(imageFile,imageTag+'\n',{mode:0o600});
