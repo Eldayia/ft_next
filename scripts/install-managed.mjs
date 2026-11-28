@@ -220,7 +220,7 @@ async function createShortcuts(target, platform, options) {
     const executable = path.join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const result = spawnSync(executable, [
       '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64'),
-    ], { encoding: 'utf8', timeout: 15000, env, windowsHide: true });
+    ], { encoding: 'utf8', timeout: 60000, env, windowsHide: true });
     if (result.status !== 0)
       warnings.push(`Raccourcis Windows non créés : ${result.error?.message || result.stderr || 'PowerShell indisponible'}. Lancer ${path.join(target, 'launch-desktop.cmd')}.`);
     else if (result.stdout.trim()) warnings.push(result.stdout.trim());
