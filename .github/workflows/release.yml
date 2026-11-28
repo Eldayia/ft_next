@@ -15,48 +15,55 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  RELEASE_COMMIT: ${{ github.sha }}
+  PUBLISH_REQUESTED: ${{ github.event_name == 'push' || inputs.publish }}
+
 jobs:
-  package-linux:
+  # Cheap guard first: a bad tag/version fails before an hour of tests.
+  identity:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      RELEASE_COMMIT: ${{ github.sha }}
-      PUBLISH_REQUESTED: ${{ github.event_name == 'push' || inputs.publish }}
-      OUTPUT_DIR: release-linux
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.identity.outputs.version }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        # The service fingerprint must see identical bytes on both platforms.
-        env:
-          GIT_CONFIG_COUNT: '1'
-          GIT_CONFIG_KEY_0: core.autocrlf
-          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.23.5
+      - name: Validate ref, checkout, remote tag and package version
+        id: identity
+        run: node scripts/assemble-release.mjs guard
+
+  # The full Linux suite (unit + E2E) and the Windows portable tests, shared with CI.
+  tests:
+    needs: identity
+    uses: ./.github/workflows/ci.yml
+
+  package-linux:
+    needs: [identity, tests]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      OUTPUT_DIR: release-linux
+      VERSION: ${{ needs.identity.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.23.5
           cache: npm
-      - name: Validate ref, checkout, remote tag and package version
-        id: identity
+      - name: Revalidate release identity
         run: node scripts/assemble-release.mjs guard
       - run: npm ci
-      - name: Install Podman and Chromium system dependencies (CI only)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y podman
-          npx playwright install --with-deps chromium
-      - name: Verify Podman engine
-        run: |
-          podman info
-          npx tsx scripts/services.ts
-      - run: npm run build
-      # Linux always owns the complete unit and E2E suites, including new tests.
-      - run: npm test
-      - run: npm run test:e2e
-      - name: Package Linux portable archive and update bundle (also on branch dispatch)
+      - name: Package Linux portable archive and update bundle
         run: node scripts/package-linux.mjs
       - name: Build self-extracting offline Linux installer
         run: node scripts/assemble-release.mjs installer --metadata-dir "$OUTPUT_DIR"
@@ -67,59 +74,31 @@ jobs:
           name: linux-release-validated
           path: |
             ${{ env.OUTPUT_DIR }}/linux-x64-metadata.json
-            ${{ env.OUTPUT_DIR }}/Ft_Next-v${{ steps.identity.outputs.version }}-linux-x64.tar.gz
-            ${{ env.OUTPUT_DIR }}/Ft_Next-v${{ steps.identity.outputs.version }}-linux-x64.update.gz
-            ${{ env.OUTPUT_DIR }}/Ft_Next-v${{ steps.identity.outputs.version }}-linux-x64-install.run
+            ${{ env.OUTPUT_DIR }}/Ft_Next-v${{ env.VERSION }}-linux-x64.tar.gz
+            ${{ env.OUTPUT_DIR }}/Ft_Next-v${{ env.VERSION }}-linux-x64.update.gz
+            ${{ env.OUTPUT_DIR }}/Ft_Next-v${{ env.VERSION }}-linux-x64-install.run
           if-no-files-found: error
 
   package-windows:
+    needs: [identity, tests]
     runs-on: windows-2025
     timeout-minutes: 40
     env:
-      RELEASE_COMMIT: ${{ github.sha }}
-      PUBLISH_REQUESTED: ${{ github.event_name == 'push' || inputs.publish }}
       OUTPUT_DIR: release-windows
+      VERSION: ${{ needs.identity.outputs.version }}
     steps:
+      # Line endings are pinned by .gitattributes: packaged files and workflow
+      # contract tests see the same bytes as on Linux.
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        env:
-          GIT_CONFIG_COUNT: '1'
-          GIT_CONFIG_KEY_0: core.autocrlf
-          GIT_CONFIG_VALUE_0: 'false'
         with:
           fetch-depth: 0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.23.5
           cache: npm
-      - name: Validate ref, checkout, remote tag and package version
-        id: identity
+      - name: Revalidate release identity
         run: node scripts/assemble-release.mjs guard
       - run: npm ci
-      - run: npm run build
-      # Explicit cross-platform tests; no claim of a working Podman VM/WSL runner.
-      # Review alongside ci.yml when adding tests; Linux runs the full suite above.
-      - name: Run portable unit tests (no database or Podman)
-        run: >-
-          node --import tsx --test
-          tests/catalog.test.ts
-          tests/engine.test.ts
-          tests/sessions.test.ts
-          tests/exercise-access.test.ts
-          tests/exam-prep-map.test.ts
-          tests/updates.test.ts
-          tests/ui-api.test.ts
-          tests/backup-rename.test.ts
-          tests/windows-packaging.test.ts
-          tests/update-bundle.test.ts
-          tests/update-transaction.test.ts
-          tests/update-supervisor.test.ts
-          tests/podman-target.test.ts
-          tests/managed-install.test.ts
-          tests/update-api.test.ts
-          tests/update-network.test.ts
-          tests/update-ui.test.ts
-          tests/release-packaging.test.ts
-          tests/release-workflow.test.ts
       - name: Package native Windows portable archive and update bundle
         run: node scripts/package-windows.mjs
       - name: Locate preinstalled Inno Setup (fail if unavailable; no remote bootstrap)
@@ -139,18 +118,15 @@ jobs:
           name: windows-release-validated
           path: |
             ${{ env.OUTPUT_DIR }}/win32-x64-metadata.json
-            ${{ env.OUTPUT_DIR }}/Ft_Next-v${{ steps.identity.outputs.version }}-win32-x64.zip
-            ${{ env.OUTPUT_DIR }}/Ft_Next-v${{ steps.identity.outputs.version }}-win32-x64.update.gz
-            ${{ env.OUTPUT_DIR }}/Ft_Next-v${{ steps.identity.outputs.version }}-win32-x64-setup.exe
+            ${{ env.OUTPUT_DIR }}/Ft_Next-v${{ env.VERSION }}-win32-x64.zip
+            ${{ env.OUTPUT_DIR }}/Ft_Next-v${{ env.VERSION }}-win32-x64.update.gz
+            ${{ env.OUTPUT_DIR }}/Ft_Next-v${{ env.VERSION }}-win32-x64-setup.exe
           if-no-files-found: error
 
   assemble:
     needs: [package-linux, package-windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    env:
-      RELEASE_COMMIT: ${{ github.sha }}
-      PUBLISH_REQUESTED: ${{ github.event_name == 'push' || inputs.publish }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -211,6 +187,5 @@ jobs:
       - name: Verify exact assets, safely resume matching draft, read back uploads, then publish
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_COMMIT: ${{ github.sha }}
           PUBLISH_REQUESTED: 'true'
         run: node scripts/assemble-release.mjs publish --release-dir release-final

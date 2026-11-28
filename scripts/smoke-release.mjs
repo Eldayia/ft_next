@@ -65,7 +65,9 @@ async function isolatedEnvironment(work, runtimeOnly) {
   for (const key of ['SystemRoot', 'WINDIR', 'COMSPEC', 'PATHEXT'])
     if (process.env[key]) env[key] = process.env[key];
   for (const [key, subdirectory] of Object.entries({
-    HOME: 'home', USERPROFILE: 'home', APPDATA: 'appdata', LOCALAPPDATA: 'localappdata',
+    // Windows initialises USERPROFILE\AppData for any child process; keep that
+    // profile separate so HOME stays an exact pollution probe.
+    HOME: 'home', USERPROFILE: 'userprofile', APPDATA: 'appdata', LOCALAPPDATA: 'localappdata',
     XDG_DATA_HOME: 'data', XDG_CONFIG_HOME: 'config', XDG_CACHE_HOME: 'cache', TMPDIR: 'tmp', TEMP: 'tmp', TMP: 'tmp',
   })) {
     env[key] = path.join(work, subdirectory);
@@ -175,6 +177,11 @@ async function smokeInstallation({directory, names, meta, work}) {
   await smokePayload({payload: target, meta, work: path.join(work, 'installed probe'), installed: true});
   for (const key of ['HOME', 'APPDATA', 'LOCALAPPDATA', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME'])
     assert.deepEqual(await readdir(env[key]), [], `Offline installer polluted ${key}`);
+  // Windows may initialise USERPROFILE\AppData, but nothing else, and nothing named Ft_Next.
+  const profile = await readdir(env.USERPROFILE, {recursive: true});
+  const profileTree = `Offline installer polluted USERPROFILE:\n${profile.join('\n')}`;
+  assert.ok((await readdir(env.USERPROFILE)).every(name => name === 'AppData'), profileTree);
+  assert.ok(!profile.some(entry => /ft[\s_-]?next/i.test(path.basename(entry))), profileTree);
   if (userLocations) {
     assert.deepEqual(await Promise.all(['DesktopDirectory', 'Programs'].map(key => optionalRead(path.join(userLocations[key], 'Ft_Next.lnk')))),
       shortcutsBefore, 'Silent no-shortcuts install changed real Windows shortcuts');

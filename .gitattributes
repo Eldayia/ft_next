@@ -1,0 +1,15 @@
+# Identical bytes on every platform: the release service fingerprint and the
+# workflow contract tests must not depend on the runner's core.autocrlf.
+* text=auto eol=lf
+
+# Windows scripts are kept byte-for-byte as committed (some are CRLF).
+*.bat  -text
+*.cmd  -text
+*.ps1  -text
+*.vbs  -text
+*.iss  -text
+
+*.ico  binary
+*.png  binary
+*.gz   binary
+*.zip  binary

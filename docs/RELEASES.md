@@ -267,7 +267,12 @@ Pour un tag distant déjà approuvé, un dispatch explicite est également prév
 gh workflow run release.yml --repo Eldayia/ft_next --ref vVERSION -f publish=true
 ```
 
-Ne pas exécuter les deux parcours simultanément. Les jobs Linux et Windows
+Ne pas exécuter les deux parcours simultanément. Le workflow enchaîne
+`identity` (garde rapide du tag/version), `tests` (réutilise `ci.yml` : suite
+Linux complète + E2E, tests portables Windows), puis le packaging. La liste des
+tests Windows n'existe que dans `ci.yml`. Les fins de ligne sont fixées par
+`.gitattributes`, pour que les fichiers empaquetés et les tests de contrat
+voient les mêmes octets sur les deux plateformes. Les jobs de packaging Linux et Windows
 doivent tous deux avoir réussi, puis l'assemblage être complet, **avant**
 création/reprise d'une draft et upload. Le job de publication revalide
 l'identité, les fichiers et les octets relus sur GitHub avant de publier.
