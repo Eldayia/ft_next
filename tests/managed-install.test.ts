@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -10,6 +10,54 @@ import { fileURLToPath } from 'node:url';
 const moduleUrl = new URL('../scripts/install-managed.mjs', import.meta.url);
 const { installManaged, defaultInstallTarget, linuxDesktopEntry, windowsShortcutScript } = await import(moduleUrl.href);
 const repo = fileURLToPath(new URL('..', import.meta.url));
+
+async function assertSameDirectory(actual: string, requested: string) {
+  assert.equal(actual, await realpath(requested));
+  const [resolved, original] = await Promise.all([
+    stat(actual, { bigint: true }), stat(requested, { bigint: true }),
+  ]);
+  assert.ok(resolved.isDirectory() && original.isDirectory());
+  assert.deepEqual([resolved.dev, resolved.ino], [original.dev, original.ino]);
+}
+
+async function assertNoApplicationHomeData(home: string) {
+  const tree: Array<{ path: string; kind: string }> = [];
+  let truncated = false;
+  async function visit(file: string, relative: string, depth: number) {
+    if (tree.length >= 64 || depth > 8) { truncated = true; return; }
+    let info;
+    try { info = await lstat(file); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT' && relative === '.') return;
+      throw error;
+    }
+    const kind = info.isSymbolicLink() ? 'link' : info.isDirectory() ? 'directory' : 'file';
+    tree.push({ path: relative, kind });
+    if (kind === 'directory') {
+      for (const name of (await readdir(file)).sort())
+        await visit(path.join(file, name), relative === '.' ? name : `${relative}/${name}`, depth + 1);
+    }
+  }
+  await visit(home, '.', 0);
+  // Inno's GetShellFolder calls SHGetFolderPath/SHGetKnownFolderPath with the
+  // CREATE flag, even when no app shortcut is requested. Permit only empty
+  // standard shell scaffolding, not arbitrary directories or any file/link.
+  const shellLeaves = ['Desktop', 'Documents', 'Favorites', 'Saved Games', 'AppData/LocalLow', 'LocalLow'];
+  for (const local of ['Local', 'AppData/Local'])
+    shellLeaves.push(`${local}/Programs/Common`, `${local}/Microsoft/Windows/Fonts`);
+  for (const roaming of ['Roaming', 'AppData/Roaming'])
+    for (const leaf of ['Start Menu/Programs/Startup', 'SendTo', 'Templates', 'Recent'])
+      shellLeaves.push(`${roaming}/Microsoft/Windows/${leaf}`);
+  const allowed = new Set(['.']);
+  for (const leaf of shellLeaves) {
+    const parts = leaf.split('/');
+    for (let count = 1; count <= parts.length; count++)
+      allowed.add(parts.slice(0, count).join('/').toLowerCase());
+  }
+  const diagnostic = `Arbre HOME synthétique (max. 64 entrées, profondeur 8, sans contenu) : ${JSON.stringify({ tree, truncated })}`;
+  assert.equal(truncated, false, diagnostic);
+  assert.deepEqual(tree.filter(entry => entry.kind !== 'directory' || !allowed.has(entry.path.toLowerCase())), [], diagnostic);
+  return diagnostic;
+}
 
 async function fixture(t: TestContext, platform = 'linux-x64') {
   const parent = process.platform === 'linux' ? '/tmp/opencode' : os.tmpdir();
@@ -61,7 +109,7 @@ test('installation neuve hors ligne : même payload, chemins espaces/Unicode, me
   for (const platform of ['linux-x64', 'win32-x64']) {
     const { source, target } = await fixture(t, platform);
     const result = await installManaged({ source, target, platform, shortcuts: false });
-    assert.equal(result.target, target);
+    await assertSameDirectory(result.target, target);
     assert.deepEqual(result.warnings, []);
     assert.equal(await readFile(path.join(target, 'dist/index.html'), 'utf8'), '<html>préconstruit</html>');
     for (const relative of ['bootstrap.mjs', 'scripts/supervisor.mjs', 'scripts/update-core.mjs', 'PROJECT_STATUS.md', 'docs/RELEASES.md'])
@@ -112,6 +160,23 @@ test('realpath détecte le recouvrement par lien dans un ancêtre', async t => {
     source, target: path.join(alias, 'installation'), platform: 'linux-x64', shortcuts: false,
   }), /recouvrantes/);
   await assert.rejects(lstat(path.join(source, 'installation')), { code: 'ENOENT' });
+});
+
+test('cible via alias de répertoire : identité canonique et données conservées après refus de réinstallation', async t => {
+  const { source, temporary } = await fixture(t);
+  const parent = path.join(temporary, 'racine canonique été');
+  const alias = path.join(temporary, 'alias de racine');
+  await mkdir(parent);
+  await symlink(parent, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  const target = path.join(alias, 'Ft_Next installé');
+  const result = await installManaged({ source, target, platform: 'linux-x64', shortcuts: false });
+  await assertSameDirectory(result.target, target);
+  assert.equal(result.target, await realpath(path.join(parent, 'Ft_Next installé')));
+  await writeFile(path.join(target, 'données utilisateur'), 'à conserver');
+  await assert.rejects(installManaged({ source, target, platform: 'linux-x64', shortcuts: false }), /Cible existante refusée/);
+  assert.equal(await readFile(path.join(result.target, 'données utilisateur'), 'utf8'), 'à conserver');
+  assert.equal(await readFile(path.join(result.target, 'dist/index.html'), 'utf8'), '<html>préconstruit</html>');
+  assert.equal(await readFile(path.join(source, '.local/db.json'), 'utf8'), 'SOURCE SECRET MUST NOT COPY');
 });
 
 test('checkout Git source/cible refusé, y compris fichier .git de worktree et ancêtres', async t => {
@@ -269,7 +334,8 @@ test('raccourcis Linux menu/bureau user pointent launch.sh et ne remplacent pas 
   assert.equal(await readFile(menuFile, 'utf8'), 'user custom shortcut');
   assert.equal(result.warnings.length, 1);
   const shortcut = await readFile(path.join(desktop, 'com.ft_next.training.desktop'), 'utf8');
-  assert.equal(shortcut, linuxDesktopEntry(target));
+  await assertSameDirectory(result.target, target);
+  assert.equal(shortcut, linuxDesktopEntry(result.target));
   assert.match(shortcut, /^Exec=".*launch\.sh"$/m);
   assert.match(shortcut, /Terminal=true/);
   assert.doesNotMatch(shortcut, /launch-next|python|powershell/i);
@@ -381,6 +447,28 @@ test('contrat setup isolé : /DIR effectif partout, /NOSHORTCUTS transmis, ancie
   assert.doesNotMatch(inno, /WizardDirValue|\{app\}\\launch\.cmd|--target "' \+ ExpandConstant\('\{localappdata\}/);
 });
 
+test('invariant HOME Inno : seuls les dossiers shell vides sont tolérés, aucun fichier ou dossier applicatif', async t => {
+  const { temporary } = await fixture(t);
+  const home = path.join(temporary, 'profil synthétique');
+  await assertNoApplicationHomeData(home);
+  const shell = path.join(home, 'Roaming', 'Microsoft', 'Windows', 'Start Menu', 'Programs');
+  await mkdir(shell, { recursive: true });
+  await assertNoApplicationHomeData(home);
+  const unexpected = [
+    path.join(shell, 'Ft_Next.lnk'), path.join(home, 'Local', 'installer.log'),
+    path.join(home, 'Local', 'NextFriends', 'bootstrap.mjs'),
+  ];
+  for (const file of unexpected) {
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, 'fixture');
+    await assert.rejects(assertNoApplicationHomeData(home),
+      (error: Error) => error.message.includes('Arbre HOME synthétique') && error.message.includes(path.basename(file)));
+    await rm(file);
+  }
+  // Even an empty accidental default installation directory is forbidden.
+  await assert.rejects(assertNoApplicationHomeData(home), /NextFriends/);
+});
+
 test('Windows natif avec Inno : /DIR temporaire et /NOSHORTCUTS, refus de cible existante', { skip: process.platform !== 'win32' }, async t => {
   const compiler = process.env.FT_NEXT_TEST_ISCC || path.join(
     process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Inno Setup 6', 'ISCC.exe',
@@ -410,11 +498,12 @@ test('Windows natif avec Inno : /DIR temporaire et /NOSHORTCUTS, refus de cible 
   assert.equal(await readFile(path.join(target, 'bootstrap.mjs'), 'utf8'), '// bootstrap');
   assert.deepEqual(await readdir(path.join(target, '.local')), ['installation.json']);
   assert.ok((await readdir(path.join(temporary, 'Ft_Next-InstallerLogs'))).some(name => name.endsWith('.log')));
-  await assert.rejects(lstat(isolatedHome), { code: 'ENOENT' });
+  t.diagnostic(await assertNoApplicationHomeData(isolatedHome));
   await writeFile(path.join(target, 'donnees tiers'), 'keep');
   const refused = spawnSync(exe, args, { env, encoding: 'utf8', timeout: 30000, windowsHide: true });
   assert.notEqual(refused.status, 0, refused.stdout + refused.stderr);
   assert.equal(await readFile(path.join(target, 'donnees tiers'), 'utf8'), 'keep');
+  t.diagnostic(await assertNoApplicationHomeData(isolatedHome));
 });
 
 test('wrappers et setup : runtime embarqué, privilèges user, pas npm/build/installation système ni désinstallation destructive', async () => {

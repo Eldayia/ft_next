@@ -87,7 +87,10 @@ test('le staging exige le noyau entier dès sa présence et copie les installate
   await assertCompleteStage(stage);
   for (const name of [...kernel, ...optional])
     assert.equal(await readFile(path.join(stage, name), 'utf8'), `fixture:${name}\n`);
-  assert.equal((await lstat(path.join(stage, 'install.sh'))).mode & 0o111, 0o111);
+  const installer = await lstat(path.join(stage, 'install.sh'));
+  assert.equal(installer.isFile(), true);
+  if (process.platform !== 'win32')
+    assert.equal(installer.mode & 0o111, 0o111);
   for (const name of ['.local', '.env', '.git', 'tests', 'docs/private.txt', 'node_modules/typescript', 'scripts/unlisted.mjs'])
     await assert.rejects(lstat(path.join(stage, name)), { code: 'ENOENT' });
   await rm(path.join(source, 'scripts/supervisor.mjs'));

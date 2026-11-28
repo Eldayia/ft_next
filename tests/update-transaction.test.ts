@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp, mkdir, writeFile, readFile, rm, copyFile, rename, lstat, chmod} from 'node:fs/promises';
+import {mkdtemp, mkdir, writeFile, readFile, rm, copyFile, rename, lstat, chmod, open} from 'node:fs/promises';
 import path from 'node:path';
 import {tmpdir} from 'node:os';
 import {spawn} from 'node:child_process';
@@ -291,9 +291,13 @@ export async function runSupervisor(){
  const instanceId=process.env.FT_NEXT_EXPECTED_INSTANCE||randomBytes(24).toString('hex');
  let bad=false;try{bad=(await readFile(path.join(local,'health-fail-version'),'utf8'))===version}catch{}
  const server=http.createServer((req,res)=>{
-  if(req.url==='/__test_stop'){res.end('bye');server.close();if(process.connected)process.disconnect();return}
+  if(req.url==='/__test_stop'){
+   res.end(JSON.stringify({pid:process.pid,instanceId}),()=>{
+    server.close(()=>process.exit(0));server.closeIdleConnections();
+   });return;
+  }
   res.setHeader('Content-Type','application/json');
-  res.end(JSON.stringify({app:'Ft_Next',status:bad?'broken':'ok',appVersion:version,instanceId}));
+  res.end(JSON.stringify({app:'Ft_Next',status:bad?'broken':'ok',appVersion:version,instanceId,pid:process.pid}));
  });
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(Number(process.env.FT_NEXT_PORT),'127.0.0.1',resolve)});
  await writeFile(path.join(local,'fixture-instance.json'),JSON.stringify({pid:process.pid,node:process.execPath,version,instanceId}));
@@ -313,7 +317,22 @@ async function freePort() {
   await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   return address.port;
 }
-async function waitHealth(port: number, version: string) {
+async function fixtureDiagnostics(root: string, jobId: string) {
+  const details: Record<string, unknown> = {};
+  try { details.job = await readUpdateJob(root, jobId); } catch (error: any) { details.jobError = error.code ?? error.message; }
+  for (const name of ['helper-fixture.log', 'update-helper.log', 'update-supervisor.log']) {
+    let handle: Awaited<ReturnType<typeof open>> | undefined;
+    try {
+      handle = await open(path.join(root, '.local', name), 'r');
+      const size = (await handle.stat()).size, bytes = Buffer.alloc(Math.min(size, 4096));
+      await handle.read(bytes, 0, bytes.length, Math.max(0, size - bytes.length));
+      details[name] = bytes.toString('utf8');
+    } catch (error: any) { if (error.code !== 'ENOENT') details[name] = error.code ?? error.message; }
+    finally { await handle?.close(); }
+  }
+  return JSON.stringify(details);
+}
+async function waitHealth(port: number, version: string, diagnostics?: () => Promise<string>) {
   for (let i = 0; i < 100; i++) {
     try {
       const response = await fetch(`http://127.0.0.1:${port}/api/health`, {signal: AbortSignal.timeout(300)});
@@ -322,10 +341,73 @@ async function waitHealth(port: number, version: string) {
     } catch {}
     await delay(100);
   }
-  throw new Error(`Fixture health timeout ${version}`);
+  throw new Error(`Fixture health timeout ${version}${diagnostics ? `: ${await diagnostics()}` : ''}`);
 }
-async function stopFixture(port: number) {
-  try { await fetch(`http://127.0.0.1:${port}/__test_stop`, {signal: AbortSignal.timeout(1000)}); } catch {}
+async function waitOwnedPidExit(pid: number, timeoutMs = 10_000) {
+  if (!Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) throw new Error('Invalid owned fixture PID');
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try { process.kill(pid, 0); }
+    catch (error: any) { if (error.code === 'ESRCH') return; throw error; }
+    if (process.platform === 'linux') {
+      // Orphaned zombies have exited and released cwd/executable handles, but
+      // minimal container init processes do not necessarily reap them promptly.
+      try {
+        const status = await readFile(`/proc/${pid}/stat`, 'utf8');
+        if (status.slice(status.lastIndexOf(')') + 2).startsWith('Z ')) return;
+      } catch (error: any) { if (error.code === 'ENOENT') return; throw error; }
+    }
+    await delay(25);
+  }
+  throw new Error(`Owned fixture PID ${pid} has not exited; refusing directory cleanup`);
+}
+async function stopFixture(port: number | undefined, root: string) {
+  let instance: {pid: number; instanceId: string};
+  try { instance = JSON.parse(await readFile(path.join(root, '.local/fixture-instance.json'), 'utf8')); }
+  catch (error: any) { if (error.code === 'ENOENT') return; throw error; }
+  if (port !== undefined) {
+    let health: Response | undefined;
+    try { health = await fetch(`http://127.0.0.1:${port}/api/health`, {signal: AbortSignal.timeout(1000)}); } catch {}
+    if (health) {
+      const identity = await health.json() as typeof instance;
+      assert.equal(identity.pid, instance.pid, 'do not send stop to a reused port/foreign process');
+      assert.equal(identity.instanceId, instance.instanceId);
+      let reply: Response | undefined;
+      try { reply = await fetch(`http://127.0.0.1:${port}/__test_stop`, {signal: AbortSignal.timeout(1000)}); } catch {}
+      if (reply) {
+        const identity = await reply.json() as typeof instance;
+        assert.equal(identity.pid, instance.pid, 'stop endpoint must be the recorded fixture process');
+        assert.equal(identity.instanceId, instance.instanceId, 'never stop a reused port/foreign instance');
+      }
+    }
+  }
+  await waitOwnedPidExit(instance.pid);
+}
+async function stopOwnedChild(child: ReturnType<typeof spawn> | undefined) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise<void>(resolve => child.once('exit', () => resolve()));
+  if (child.connected) child.send({type: 'supervisor-stop'}, () => {});
+  await Promise.race([exited, delay(500)]);
+  if (child.exitCode === null && child.signalCode === null) child.kill(); // only our ChildProcess handle
+  await Promise.race([exited, delay(5000)]);
+  if (child.exitCode === null && child.signalCode === null) throw new Error(`Owned child ${child.pid} did not exit`);
+}
+async function cleanupRealFixture(f: {root: string; directory: string; jobId: string}, port: number | undefined,
+  children: Array<ReturnType<typeof spawn> | undefined> = [], helperPids: number[] = []) {
+  try {
+    for (const child of children) await stopOwnedChild(child);
+    // Helper PID came directly from our handoff parent's private IPC. We only
+    // wait: never kill an orphan by a PID read from a file or reused by the OS.
+    for (const pid of helperPids) await waitOwnedPidExit(pid, 20_000);
+    try {
+      const owner = JSON.parse(await readFile(path.join(f.root, '.local/updater.lock/owner.json'), 'utf8'));
+      await waitOwnedPidExit(owner.pid, 20_000);
+    } catch (error: any) { if (error.code !== 'ENOENT') throw error; }
+    await stopFixture(port, f.root);
+    await rm(f.directory, {recursive: true, force: true, maxRetries: 8, retryDelay: 100});
+  } catch (error: any) {
+    throw new Error(`Fixture cleanup failed (${error.code ?? error.message}): ${await fixtureDiagnostics(f.root, f.jobId)}`, {cause: error});
+  }
 }
 async function realFixture() {
   const f = await fixture();
@@ -358,10 +440,10 @@ import {spawn} from 'node:child_process';
 import {openSync,closeSync} from 'node:fs';
 const log=openSync(${JSON.stringify(path.join(f.root, '.local/helper-fixture.log'))},'a');
 const child=spawn(${JSON.stringify(handoff.node)},[${JSON.stringify(entry)},${JSON.stringify(f.root)},${JSON.stringify(f.jobId)}],
- {cwd:${JSON.stringify(f.root)},env:process.env,stdio:['ignore',log,log,'ipc']});
+ {cwd:${JSON.stringify(f.root)},env:process.env,detached:true,windowsHide:true,stdio:['ignore',log,log,'ipc']});
 closeSync(log);
 child.on('error',e=>{console.error(e);process.exit(1)});
-child.on('message',m=>{if(m?.type==='helper-ready')process.send({type:'helper-ready',node:${JSON.stringify(handoff.node)},helper:${JSON.stringify(handoff.helper)}})});
+child.on('message',m=>{if(m?.type==='helper-ready')process.send({type:'helper-ready',helperPid:child.pid,node:${JSON.stringify(handoff.node)},helper:${JSON.stringify(handoff.helper)}})});
 process.on('message',m=>{
  if(m?.type==='begin'){
   child.send({type:'helper-apply',supervisorPid:process.pid});
@@ -373,13 +455,14 @@ process.on('message',m=>{
   // The real parent owns the active runtime executable, exactly like production.
   const parent = spawn(path.join(f.root, platform === 'win32-x64' ? 'runtime/node.exe' : 'runtime/bin/node'),
     [bridge], {cwd: f.root, env, stdio: ['ignore', 'pipe', 'pipe', 'ipc']});
-  let errors = ''; parent.stderr!.on('data', data => { errors += data; }); parent.stdout!.resume();
+  let errors = ''; parent.stderr!.on('data', data => { errors = (errors + data).slice(-4096); }); parent.stdout!.resume();
   const closed = new Promise<number | null>((resolve, reject) => { parent.once('exit', resolve); parent.once('error', reject); });
   const ready = await new Promise<any>((resolve, reject) => {
     parent.once('message', message => resolve(message)); parent.once('error', reject);
     parent.once('exit', code => reject(new Error(`Handoff parent exited ${code}: ${errors}`)));
   });
   assert.equal(ready.type, 'helper-ready');
+  assert.ok(Number.isSafeInteger(ready.helperPid) && ready.helperPid > 0, 'private IPC must identify the owned helper');
   return {parent, ready, closed, errors: () => errors, begin: () => new Promise<void>((resolve, reject) => {
     parent.once('message', message => (message as any)?.type === 'helper-disconnected' ? resolve() : reject(new Error('Bad disconnect')));
     parent.send!({type: 'begin'}, error => { if (error) reject(error); });
@@ -389,14 +472,16 @@ test('real helper waits beyond 200ms for runtime-owning parent exit, then update
   const f = await realFixture(), port = await freePort();
   const env = {...process.env, FT_NEXT_PORT: String(port)};
   let old: ReturnType<typeof spawn> | undefined, helper: ReturnType<typeof spawn> | undefined;
+  let ownedHelperPid: number | undefined;
   try {
     const oldNode = path.join(f.root, platform === 'win32-x64' ? 'runtime/node.exe' : 'runtime/bin/node');
     old = spawn(oldNode, [path.join(f.root, 'scripts/supervisor.mjs')], {cwd: f.root, env, stdio: ['ignore', 'pipe', 'pipe', 'ipc']});
     const oldClosed = new Promise(resolve => old!.once('exit', resolve));
-    const initial = await waitHealth(port, '0.1.0');
+    const initial = await waitHealth(port, '0.1.0', () => fixtureDiagnostics(f.root, f.jobId));
     const handoff = await prepareUpdateHandoff(f.root, f.jobId);
     const bridge = await handoffParent(f, handoff, env, {delayExitMs: 700});
     helper = bridge.parent;
+    ownedHelperPid = bridge.ready.helperPid;
     assert.equal(bridge.ready.node, updatePaths(f.root, f.jobId).rescueNode);
     assert.ok(handoff.helper.startsWith(path.join(f.root, '.local', 'updates')));
     old.send!({type: 'supervisor-stop'}); await oldClosed;
@@ -407,47 +492,48 @@ test('real helper waits beyond 200ms for runtime-owning parent exit, then update
     assert.equal(JSON.parse(await readFile(path.join(f.root, 'package.json'), 'utf8')).version, '0.1.0');
     assert.equal((await readUpdateJob(f.root, f.jobId)).phase, 'draining');
     assert.equal(await bridge.closed, 0, bridge.errors());
-    const latest = await waitHealth(port, '0.2.0');
+    const latest = await waitHealth(port, '0.2.0', () => fixtureDiagnostics(f.root, f.jobId));
     for (let i = 0; i < 100 && (await readUpdateJob(f.root, f.jobId)).phase !== 'committed'; i++) await delay(25);
     assert.notEqual(latest.instanceId, initial.instanceId);
     assert.match(latest.instanceId, /^[a-f0-9]{48}$/);
-    assert.equal((await readUpdateJob(f.root, f.jobId)).phase, 'committed');
+    assert.equal((await readUpdateJob(f.root, f.jobId)).phase, 'committed', await fixtureDiagnostics(f.root, f.jobId));
     const instance = JSON.parse(await readFile(path.join(f.root, '.local/fixture-instance.json'), 'utf8'));
     assert.equal(path.resolve(instance.node).toLowerCase(), path.resolve(oldNode).toLowerCase());
     // Stable bootstrap is a real file in this fixture, unlike the unit fixtures.
     assert.equal(await readFile(path.join(f.root, '.local/db.json'), 'utf8'), '{"password":"secret"}');
     assert.equal(await readFile(path.join(f.root, '.local/browser-profile/persistent'), 'utf8'), 'cookies');
   } finally {
-    await stopFixture(port); old?.kill(); helper?.kill();
-    await delay(200);
-    await rm(f.directory, {recursive: true, force: true});
+    await cleanupRealFixture(f, port, [old, helper], ownedHelperPid ? [ownedHelperPid] : []);
   }
 });
 test('real bad-health target exits, helper rolls runtime back and restarts old version', {timeout: 120_000}, async () => {
   const f = await realFixture(), port = await freePort();
   let helper: ReturnType<typeof spawn> | undefined;
+  let ownedHelperPid: number | undefined;
   try {
     await file(f.root, '.local/health-fail-version', '0.2.0');
     const handoff = await prepareUpdateHandoff(f.root, f.jobId);
     const bridge = await handoffParent(f, handoff, {...process.env, FT_NEXT_PORT: String(port)});
     helper = bridge.parent;
+    ownedHelperPid = bridge.ready.helperPid;
     await bridge.begin(); assert.equal(await bridge.closed, 0, bridge.errors());
     for (let i = 0; i < 100 && (await readUpdateJob(f.root, f.jobId)).phase !== 'rolled-back'; i++) await delay(50);
-    assert.equal((await readUpdateJob(f.root, f.jobId)).phase, 'rolled-back');
-    await waitHealth(port, '0.1.0');
+    assert.equal((await readUpdateJob(f.root, f.jobId)).phase, 'rolled-back', await fixtureDiagnostics(f.root, f.jobId));
+    await waitHealth(port, '0.1.0', () => fixtureDiagnostics(f.root, f.jobId));
     assert.equal(await readFile(path.join(f.root, '.local/db.json'), 'utf8'), '{"password":"secret"}');
   } finally {
-    await stopFixture(port); helper?.kill(); await delay(200);
-    await rm(f.directory, {recursive: true, force: true});
+    await cleanupRealFixture(f, port, [helper], ownedHelperPid ? [ownedHelperPid] : []);
   }
 });
 test('parent exit timeout preserves recovery and changes no managed file, without killing parent', {timeout: 120_000}, async () => {
   const f = await realFixture();
   let parent: ReturnType<typeof spawn> | undefined;
+  let ownedHelperPid: number | undefined;
   try {
     const handoff = await prepareUpdateHandoff(f.root, f.jobId);
     const bridge = await handoffParent(f, handoff, process.env, {delayExitMs: 2000, timeoutMs: 100});
     parent = bridge.parent;
+    ownedHelperPid = bridge.ready.helperPid;
     await bridge.begin();
     let job = await readUpdateJob(f.root, f.jobId);
     for (let i = 0; i < 100 && !job.errorCode; i++) { await delay(20); job = await readUpdateJob(f.root, f.jobId); }
@@ -461,7 +547,7 @@ test('parent exit timeout preserves recovery and changes no managed file, withou
     assert.match(await readFile(path.join(f.root, '.local/helper-fixture.log'), 'utf8'), /SUPERVISOR_EXIT_TIMEOUT/);
     assert.equal((await recoverPendingUpdate(f.root))?.phase, 'rolled-back');
     assert.equal(await readFile(path.join(f.root, '.local/db.json'), 'utf8'), '{"password":"secret"}');
-  } finally { parent?.kill(); await rm(f.directory, {recursive: true, force: true}); }
+  } finally { await cleanupRealFixture(f, undefined, [parent], ownedHelperPid ? [ownedHelperPid] : []); }
 });
 test('real bootstrap recovers using rescue Node when active runtime is missing', {timeout: 120_000}, async () => {
   const f = await realFixture(), port = await freePort();
@@ -480,15 +566,14 @@ test('real bootstrap recovers using rescue Node when active runtime is missing',
     let errors = ''; bootstrap.stderr!.on('data', data => { errors += data; });
     const code = await new Promise((resolve, reject) => { bootstrap!.once('exit', resolve); bootstrap!.once('error', reject); });
     assert.equal(code, 0, errors);
-    await waitHealth(port, '0.1.0');
+    await waitHealth(port, '0.1.0', () => fixtureDiagnostics(f.root, f.jobId));
     assert.equal((await readUpdateJob(f.root, f.jobId)).phase, 'rolled-back');
     const instance = JSON.parse(await readFile(path.join(f.root, '.local/fixture-instance.json'), 'utf8'));
     assert.equal(path.resolve(instance.node).toLowerCase(),
       path.resolve(f.root, platform === 'win32-x64' ? 'runtime/node.exe' : 'runtime/bin/node').toLowerCase());
     assert.equal(await readFile(path.join(f.root, '.local/db.json'), 'utf8'), '{"password":"secret"}');
   } finally {
-    await stopFixture(port); bootstrap?.kill(); await delay(200);
-    await rm(f.directory, {recursive: true, force: true});
+    await cleanupRealFixture(f, port, [bootstrap]);
   }
 });
 test('real runSupervisor awaits full handoff when its server exits immediately after quiescent', {timeout: 120_000}, async () => {
@@ -534,7 +619,7 @@ await runSupervisor({
       supervisor!.once('exit', resolve); supervisor!.once('error', reject);
     });
     assert.equal(await completed, 0, errors);
-    await waitHealth(port, '0.2.0');
+    await waitHealth(port, '0.2.0', () => fixtureDiagnostics(f.root, f.jobId));
     // Health may arrive a few milliseconds before the helper's journal commit.
     for (let i = 0; i < 100 && (await readUpdateJob(f.root, f.jobId)).phase !== 'committed'; i++) await delay(50);
     assert.equal((await readUpdateJob(f.root, f.jobId)).phase, 'committed');
@@ -542,8 +627,7 @@ await runSupervisor({
     assert.equal(await readFile(path.join(f.root, '.local/db.json'), 'utf8'), '{"password":"secret"}');
     assert.equal(errors, '');
   } finally {
-    await stopFixture(port); supervisor?.kill(); await delay(300);
-    await rm(f.directory, {recursive: true, force: true});
+    await cleanupRealFixture(f, port, [supervisor]);
   }
 });
 test('real failed pool close restarts the old server without switching files or starting services twice', {timeout: 120_000}, async () => {
@@ -593,10 +677,10 @@ await runSupervisor({
     const completed = new Promise<number | null>((resolve, reject) => {
       supervisor!.once('exit', resolve); supervisor!.once('error', reject);
     });
-    const initial = await waitHealth(port, '0.1.0');
+    const initial = await waitHealth(port, '0.1.0', () => fixtureDiagnostics(f.root, f.jobId));
     let latest = initial;
     for (let i = 0; i < 100 && latest.instanceId === initial.instanceId; i++) {
-      await delay(100); latest = await waitHealth(port, '0.1.0');
+      await delay(100); latest = await waitHealth(port, '0.1.0', () => fixtureDiagnostics(f.root, f.jobId));
     }
     assert.notEqual(latest.instanceId, initial.instanceId);
     assert.equal((await readUpdateJob(f.root, f.jobId)).phase, 'failed');
@@ -609,8 +693,6 @@ await runSupervisor({
     assert.equal(await completed, 0, errors);
     assert.equal(errors, '');
   } finally {
-    if (supervisor?.connected) supervisor.send!({type: 'supervisor-stop'});
-    await delay(300); supervisor?.kill();
-    await rm(f.directory, {recursive: true, force: true});
+    await cleanupRealFixture(f, port, [supervisor]);
   }
 });
