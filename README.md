@@ -2,6 +2,16 @@
 
 Cette version de Ft_Next est préparée pour **Kali Linux, Arch Linux et Windows 10/11** et ne contient aucun profil préchargé.
 
+## Linux portable (Fedora, x64)
+
+La release Linux x64 inclut un runtime Node LTS et se lance avec `./launch.sh` :
+aucun `sudo`, gestionnaire de paquets, GTK, Python, npm ou Node système n'est
+requis. **Podman doit déjà être installé et opérationnel localement** ; aucun
+moteur ni paquet système n'est installé automatiquement. La première
+préparation des services peut nécessiter Internet, mais l'application ne dépend
+pas de l'API GitHub. Voir [le guide portable Linux](docs/PORTABLE-LINUX.md)
+pour les prérequis rootless, les données locales et les mises à jour manuelles.
+
 ## Installation sur Kali Linux
 
 1. Décompresse `Ft_Next.zip`.

@@ -1,0 +1,105 @@
+name: Linux portable release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publier un brouillon pour le tag existant référencé (sinon tests/package uniquement)'
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-and-package:
+    if: github.event_name != 'workflow_dispatch' || !inputs.publish || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.23.5
+          cache: npm
+      - run: npm ci
+      - name: Install Podman and Chromium system dependencies (CI only)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y podman
+          npx playwright install --with-deps chromium
+      - name: Verify Podman engine
+        run: |
+          podman info
+          npx tsx scripts/services.ts
+      - run: npm test
+      - run: npm run test:e2e
+      - name: Validate existing tag and package version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          test "$(git describe --tags --exact-match HEAD)" = "v${VERSION}"
+          git ls-remote --exit-code --tags origin "refs/tags/${GITHUB_REF_NAME}"
+      - name: Package portable Linux archive
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: node scripts/package-linux.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: linux-portable-release
+          path: release/*
+          if-no-files-found: error
+
+  publish:
+    needs: verify-and-package
+    if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.23.5
+      - name: Verify tag exists and matches package version
+        run: |
+          git ls-remote --exit-code --tags origin "refs/tags/${GITHUB_REF_NAME}"
+          VERSION=$(node -p "require('./package.json').version")
+          test "$(git describe --tags --exact-match HEAD)" = "v${VERSION}"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: linux-portable-release
+          path: release
+      - name: Verify release asset checksums
+        run: (cd release && sha256sum --check SHA256SUMS)
+      - name: Create or safely resume draft, then publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TITLE="Ft_Next v${VERSION}"
+          if gh release view "$GITHUB_REF_NAME" --json isDraft,tagName,name > /tmp/ft-next-release.json; then
+            jq -e --arg tag "$GITHUB_REF_NAME" --arg title "$TITLE" \
+              '.isDraft == true and .tagName == $tag and .name == $title' \
+              /tmp/ft-next-release.json >/dev/null || {
+                echo "Refus de modifier une release publiée ou une draft d’un autre tag/version." >&2
+                exit 1
+              }
+          else
+            gh release create "$GITHUB_REF_NAME" --draft --title "$TITLE" --notes "Archive Linux x64 portable. Voir la documentation de la release."
+          fi
+          # --clobber is permitted only after confirming this is our matching draft.
+          gh release upload "$GITHUB_REF_NAME" release/* --clobber
+          gh release edit "$GITHUB_REF_NAME" --draft=false

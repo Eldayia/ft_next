@@ -3,11 +3,13 @@ import path from 'node:path';
 import {migrate,root} from './db.js';
 import {auth,identify} from './auth.js';
 import {routes} from './routes.js';
+import {updateRouter} from './updates.js';
 import {pool} from './db.js';
 import {mutate} from './store.js';
 await migrate();
 for(const row of (await pool.query('SELECT user_id FROM learner_state')).rows){await mutate(row.user_id,s=>{for(const a of s.attempts)a.running=false;});}
-const port=Number(process.env.FT_NEXT_PORT??process.env.NEXT_PORT??4318);
+const port=Number(process.env.FT_NEXT_PORT||process.env.NEXT_PORT||4318);
+if(!Number.isInteger(port)||port<1||port>65535)throw new Error('Port invalide (FT_NEXT_PORT / NEXT_PORT).');
 const app=express();
 app.disable('x-powered-by');
 app.use((req,res,next)=>{
@@ -20,6 +22,7 @@ app.use((req,res,next)=>{
 const json=express.json({limit:'128kb'}),importJson=express.json({limit:'20mb'});
 app.use((req,res,next)=>(req.path==='/api/import'?importJson:json)(req,res,next));
 app.get('/api/health',(_req,res)=>res.json({app:'Ft_Next',status:'ok',version:1}));
+app.use('/api/updates',updateRouter);
 app.use('/api',identify);
 app.use('/api/auth',auth);
 app.use('/api',routes);

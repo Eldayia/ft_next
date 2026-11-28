@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client';
 import './style.css';
 import {api} from './api';
 import {Workspace} from './workspace';
+import {UpdateNotice} from './update-notice';
 
 function App(){
   const [user,setUser]=useState<any>(undefined);
@@ -40,9 +41,9 @@ function App(){
     }
   }
 
-  if(user===undefined)return <main className="auth"><img src="/ft_next.svg" width="48"/><p>{error||'Ouverture de Ft_Next…'}</p>{error&&<button className="primary" onClick={retrySession}>Réessayer</button>}</main>;
+  if(user===undefined)return <><UpdateNotice/><main className="auth"><img src="/ft_next.svg" width="48"/><p>{error||'Ouverture de Ft_Next…'}</p>{error&&<button className="primary" onClick={retrySession}>Réessayer</button>}</main></>;
 
-  if(!user)return <main className="auth"><div className="auth-card">
+  if(!user)return <><UpdateNotice/><main className="auth"><div className="auth-card">
     <div className="brand"><img src="/ft_next.svg"/>Ft_Next</div>
     <p className="eyebrow">UN EFFORT À LA FOIS</p>
     <h1>Bienvenue.</h1>
@@ -55,9 +56,14 @@ function App(){
       <button className="primary" disabled={busy}>{busy?'Un instant…':'Entrer →'}</button>
     </form>
     <p className="footnote">Pas de mot de passe. Pas de compte en ligne.<br/>Les données restent sur cet ordinateur.</p>
-  </div></main>;
+  </div></main></>;
 
-  return <Workspace user={user} onLogout={logout}/>;
+  return (
+    <>
+      <UpdateNotice />
+      <Workspace user={user} onLogout={logout}/>
+    </>
+  );
 }
 
 createRoot(document.getElementById('root')!).render(<App/>);
