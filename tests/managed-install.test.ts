@@ -353,8 +353,13 @@ test('raccourcis Linux menu/bureau user pointent launch-desktop.sh et ne remplac
   assert.match(shortcut, /^Terminal=false$/m);
   assert.match(shortcut, /^Actions=stop;$/m);
   assert.match(shortcut, /^\[Desktop Action stop\]$/m);
-  assert.match(shortcut, /^Exec=".*runtime\/bin\/node" ".*scripts\/supervisor\.mjs" --stop$/m);
-  assert.equal((await stat(path.join(result.target, 'launch-desktop.sh'))).mode & 0o777, 0o755);
+  // Exec arguments are escaped twice (Exec quoting, then Desktop Entry string),
+  // so each separator of a native Windows path becomes four backslashes.
+  const sep = path.sep === '/' ? '\\/' : '\\\\{4}';
+  assert.match(shortcut, new RegExp(`^Exec=".*runtime${sep}bin${sep}node" ".*scripts${sep}supervisor\\.mjs" --stop$`, 'm'));
+  // Windows has no POSIX execute bits: chmod only toggles read-only there.
+  if (process.platform !== 'win32')
+    assert.equal((await stat(path.join(result.target, 'launch-desktop.sh'))).mode & 0o777, 0o755);
   assert.doesNotMatch(shortcut, /launch-next|python|powershell/i);
 });
 
@@ -430,21 +435,25 @@ test('Windows natif : création de raccourci et concurrent apparu avant Move con
   const { source, temporary } = await fixture(t, 'win32-x64');
   const folder = path.join(temporary, "raccourcis été 'quote'");
   const executable = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  // A Windows PowerShell 5.1 + COM run usually takes ~3 s on CI but once
+  // exceeded 15 s on a fresh runner; this test checks semantics, not speed.
   function run(script: string) {
     return spawnSync(executable, [
       '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64'),
-    ], { encoding: 'utf8', timeout: 15000, windowsHide: true });
+    ], { encoding: 'utf8', timeout: 60000, windowsHide: true });
   }
+  const failure = (result: ReturnType<typeof run>) =>
+    `status=${result.status} signal=${result.signal} error=${result.error?.message ?? ''}\n${result.stderr}`;
   const script = windowsShortcutScript(source, [folder]);
   const race = run(script.replace('[IO.File]::Move($temporary, $file)',
     "[IO.File]::WriteAllText($file, 'foreign shortcut'); [IO.File]::Move($temporary, $file)"));
-  assert.equal(race.status, 0, race.stderr);
+  assert.equal(race.status, 0, failure(race));
   const file = path.join(folder, 'Ft_Next.lnk');
   assert.equal(await readFile(file, 'utf8'), 'foreign shortcut');
   assert.deepEqual(await readdir(folder), ['Ft_Next.lnk']);
   await rm(file);
   const success = run(script);
-  assert.equal(success.status, 0, success.stderr);
+  assert.equal(success.status, 0, failure(success));
   assert.ok((await stat(file)).size > 0);
   assert.deepEqual(await readdir(folder), ['Ft_Next.lnk']);
 });
