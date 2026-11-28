@@ -50,7 +50,9 @@ export function openBrowserBestEffort(
   warn: (message: string) => void = message => console.warn(message),
 ): void {
   try {
-    const opener = spawnProcess('xdg-open', [url], { stdio: 'ignore', detached: true });
+    const opener = process.platform === 'win32'
+      ? spawnProcess('rundll32.exe', ['url.dll,FileProtocolHandler', url], { stdio: 'ignore', detached: true, windowsHide: true })
+      : spawnProcess('xdg-open', [url], { stdio: 'ignore', detached: true });
     opener.once('error', error => warn(`Ouverture automatique indisponible ; ouvre ${url} manuellement (${error.message}).`));
     opener.once('exit', (code, signal) => {
       if (code !== 0) warn(`Ouverture automatique indisponible ; ouvre ${url} manuellement (${signal ?? `code ${code ?? 'inconnu'}`}).`);

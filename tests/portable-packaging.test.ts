@@ -89,7 +89,7 @@ test('le nettoyage arrête uniquement le processus serveur qu’il reçoit', asy
   process.kill(unrelated.pid!, 0);
 });
 
-test('le lanceur shell conserve un chemin avec espaces et n’appelle que son runtime embarqué', async t => {
+test('le lanceur shell conserve les chemins, arguments et codes retour avec le bootstrap et le secours', async t => {
   const temp = await mkdtemp(path.join(os.tmpdir(), 'ft next shell fixture '));
   t.after(() => rm(temp, { recursive: true, force: true }));
   const root = path.join(temp, 'installation portable');
@@ -98,18 +98,57 @@ test('le lanceur shell conserve un chemin avec espaces et n’appelle que son ru
   await mkdir(bin);
   await symlink('/usr/bin/dirname', path.join(bin, 'dirname'));
   const runtimeNode = path.join(root, 'runtime', 'bin', 'node');
-  await writeFile(runtimeNode, '#!/bin/sh\nprintf "embedded-runtime:%s\\n" "$*"\n');
+  const rescueNode = path.join(root, '.local', 'updater-runtime', 'node');
+  const recoveryMarker = path.join(root, '.local', 'updates', 'recovery.json');
+  const bootstrap = path.join(root, 'bootstrap.mjs');
+  await mkdir(path.dirname(rescueNode), { recursive: true });
+  await mkdir(path.dirname(recoveryMarker), { recursive: true });
+  await copyFile(process.execPath, runtimeNode);
   await chmod(runtimeNode, 0o755);
+  await copyFile(process.execPath, rescueNode);
+  await chmod(rescueNode, 0o755);
+  await writeFile(bootstrap, [
+    'console.log(JSON.stringify({node:process.execPath,args:process.argv.slice(1),cwd:process.cwd(),path:process.env.PATH}));',
+    'process.exitCode = Number(process.env.FT_NEXT_TEST_EXIT ?? "0");',
+  ].join('\n'));
   const launcher = path.resolve('launch.sh');
   await copyFile(launcher, path.join(root, 'launch.sh'));
-  const result = spawnSync('/bin/sh', [path.join(root, 'launch.sh')], {
-    encoding: 'utf8', env: { PATH: bin },
+  const run = (exitCode: number) => spawnSync('/bin/sh', [path.join(root, 'launch.sh')], {
+    cwd: temp, encoding: 'utf8', env: { PATH: bin, FT_NEXT_TEST_EXIT: String(exitCode) },
   });
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /embedded-runtime:--import/);
-  assert.ok(result.stdout.includes(path.join(root, 'scripts', 'launch-portable.ts')));
-  assert.ok(result.stdout.includes(path.join(root, 'node_modules', 'tsx', 'dist', 'loader.mjs')));
-  assert.doesNotMatch(result.stdout, /\/usr\/bin\/node|\/usr\/bin\/npm/);
+  const assertBootstrap = (node: string, exitCode: number) => {
+    const result = run(exitCode);
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, exitCode, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), {
+      node, args: [bootstrap], cwd: root, path: bin,
+    });
+    assert.equal(result.stderr, '');
+  };
+  await t.test('sans marqueur, le runtime normal est utilisé même si le secours existe', () => {
+    assertBootstrap(runtimeNode, 0);
+  });
+  await t.test('le code de sortie non nul du bootstrap est transmis', () => {
+    assertBootstrap(runtimeNode, 37);
+  });
+  await t.test('le marqueur exact choisit le secours même si le runtime normal existe', async () => {
+    await writeFile(recoveryMarker, JSON.stringify({ schema: 1, jobId: 'a'.repeat(32) }));
+    assertBootstrap(rescueNode, 0);
+  });
+  await t.test('la récupération fonctionne sans runtime normal et transmet son code de sortie', async () => {
+    await rm(runtimeNode);
+    assertBootstrap(rescueNode, 41);
+  });
+  await t.test('sans secours, une récupération échoue sans reprendre le runtime normal', async () => {
+    await copyFile(process.execPath, runtimeNode);
+    await chmod(runtimeNode, 0o755);
+    await rm(rescueNode);
+    const result = run(0);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /Runtime Node embarqué absent/);
+    assert.ok(result.stderr.includes(rescueNode));
+  });
 });
 
 test('la cible et le manifeste sont strictement validés', () => {

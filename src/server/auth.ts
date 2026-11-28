@@ -1,6 +1,7 @@
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { randomBytes, createHash } from 'node:crypto';
 import {pool} from './db.js';
+import {trackHandler} from './lifecycle.js';
 
 export type User={id:string;username:string;must_change:boolean};
 declare global { namespace Express { interface Request { user?:User; tokenHash?:string; } } }
@@ -11,7 +12,7 @@ const SESSION_DAYS=365;
 const digest=(s:string)=>createHash('sha256').update(s).digest('hex');
 const cookie=(token:string)=>`next_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_DAYS*86400}`;
 
-export async function identify(req:Request,res:Response,next:NextFunction){
+export const identify=trackHandler(async(req:Request,res:Response,next:NextFunction)=>{
   const token=req.headers.cookie?.split(';').map(x=>x.trim()).find(x=>x.startsWith('next_session='))?.slice(13);
   if(token){
     req.tokenHash=digest(token);
@@ -26,7 +27,7 @@ export async function identify(req:Request,res:Response,next:NextFunction){
     }
   }
   next();
-}
+});
 
 export function requireUser(req:Request,res:Response,next:NextFunction){
   if(!req.user)return res.status(401).json({error:'Entre ton blaze pour continuer.'});
@@ -38,7 +39,7 @@ export const auth=Router();
 
 auth.get('/me',(req,res)=>res.json({user:req.user??null}));
 
-auth.post('/login',async(req,res)=>{
+auth.post('/login',trackHandler(async(req,res)=>{
   const key=req.ip??'local';
   let limit=attempts.get(key);
   if(!limit||limit.until<Date.now()){
@@ -68,10 +69,10 @@ auth.post('/login',async(req,res)=>{
   await pool.query(`INSERT INTO auth_sessions VALUES ($1,$2,now()+interval '${SESSION_DAYS} days')`,[digest(token),user!.id]);
   res.setHeader('Set-Cookie',cookie(token));
   res.json({user});
-});
+}));
 
-auth.post('/logout',async(req,res)=>{
+auth.post('/logout',trackHandler(async(req,res)=>{
   if(req.tokenHash)await pool.query('DELETE FROM auth_sessions WHERE token_hash=$1',[req.tokenHash]);
   res.setHeader('Set-Cookie','next_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
   res.json({ok:true});
-});
+}));

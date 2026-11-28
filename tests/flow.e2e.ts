@@ -15,11 +15,11 @@ let userId='';
 
 try{
   await page.route('**/api/updates', route => route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({
-    currentVersion:'0.1.0',latestVersion:'0.2.0',releaseUrl:'https://github.com/Eldayia/ft_next/releases/tag/v0.2.0',available:true,cachedUntil:Date.now()+1000
+    currentVersion:'0.1.0',latestVersion:'0.2.0',releaseUrl:'https://github.com/Eldayia/ft_next/releases/tag/v0.2.0',available:true,supported:true,offerId:'e2e-offer',cachedUntil:Date.now()+1000
   })}));
   await page.goto(base);
   await page.getByText('Nouvelle version disponible :').waitFor();
-  const updateLink=page.getByRole('link',{name:'Télécharger →'});
+  const updateLink=page.getByRole('link',{name:'Notes de version →'});
   assert.equal(await updateLink.getAttribute('href'),'https://github.com/Eldayia/ft_next/releases/tag/v0.2.0');
   assert.equal(await updateLink.getAttribute('rel'),'noopener noreferrer');
   await page.getByLabel('Ton blaze',{exact:true}).fill(username);

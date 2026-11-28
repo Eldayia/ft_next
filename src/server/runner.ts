@@ -5,13 +5,15 @@ import {randomUUID,createHash} from 'node:crypto';
 import {root} from './db.js';
 import {classify,iso} from '../core/engine.js';
 import type {Exercise,Run} from '../core/types.js';
+import {podmanArgs} from '../../scripts/podman-target.mjs';
 export const sourceHash=(source:string)=>createHash('sha256').update(source).digest('hex');
 function command(args:string[],timeout=15000):Promise<{code:number;out:string;err:string}>{return new Promise((resolve,reject)=>{
- const child=spawn('podman',args,{stdio:['ignore','pipe','pipe']});let out='',err='',overflow=false;const timer=setTimeout(()=>{child.kill('SIGKILL');},timeout);
+ const child=spawn('podman',podmanArgs(args),{stdio:['ignore','pipe','pipe']});let out='',err='',overflow=false;const timer=setTimeout(()=>{child.kill('SIGKILL');},timeout);
  child.stdout.on('data',b=>{out+=b.toString();if(out.length>65536){overflow=true;child.kill('SIGKILL');out=out.slice(0,65536);}});child.stderr.on('data',b=>{err+=b.toString();if(err.length>65536){overflow=true;child.kill('SIGKILL');err=err.slice(0,65536);}});
  child.on('error',e=>{clearTimeout(timer);reject(e);});child.on('close',(code,signal)=>{clearTimeout(timer);resolve({code:signal||overflow?124:code??1,out,err});});
  });}
 let running=0;
+export const runnerBusy=()=>running>0;
 export async function runCode(e:Exercise,source:string):Promise<Run>{
  if(running>=2)throw new Error('Le compilateur est occupé. Réessaie dans quelques secondes.');running++;
  const name='next-run-'+randomUUID();let dir='';
