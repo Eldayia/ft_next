@@ -2,6 +2,7 @@ import type {Lesson} from '../src/core/types.js';
 import {section,lesson} from './lesson-builders.js';
 import {examBasicsLessons} from './lessons-exam-basics.js';
 import {advancedLessons} from './lessons-advanced.js';
+import {packLessons,packLessonSkillLinks} from './packs/index.js';
 export const lessons:Lesson[]=[
 lesson('basics','Les bases, octet par octet',['basics.chars','basics.write','basics.loops','putchar','print_numbers'],'ft_putchar','int stocke un entier ; char stocke un caractère sous forme numérique. Une condition choisit, une boucle répète. write reçoit une adresse et un nombre d’octets.',[
  section('Une variable a un type et une valeur',[["int n = 7;","n est une variable entière initialisée à 7. Une variable locale non initialisée ne fournit pas une valeur utilisable."],["char c = 'A';","c contient le code du caractère A. Sur notre plateforme ASCII, ce code vaut 65."],["n = n + 1;","La valeur de droite est calculée, puis stockée dans n. Ici n devient 8."],["char digit = '0' + 3;","Les codes des chiffres sont consécutifs : ce calcul produit le caractère 3, pas l’octet de valeur 3."]]),
@@ -36,8 +37,10 @@ lesson('memory','Réserver, utiliser, libérer',['malloc','split','pointers'],'f
  section('Un tableau de chaînes : char **',[["char **words = malloc(3 * sizeof *words);","Trois cases de pointeurs, par exemple deux mots et une terminaison NULL."],["if (words == NULL) return;","La première allocation peut échouer."],["words[0] = NULL; words[1] = NULL; words[2] = NULL;","Initialiser les cases facilite le nettoyage si une allocation suivante échoue."],["/* words[0] et words[1] : allouer les mots */","Le tableau de pointeurs n’alloue pas automatiquement les chaînes."],["free(words[0]); free(words[1]);","Chaque chaîne allouée doit être libérée. free(NULL) est autorisé."],["free(words);","Le tableau lui-même doit aussi être libéré, en dernier."]],[{state:'words → [NULL, NULL, NULL]',explanation:'Seul le tableau existe.'},{state:'words → ["un", "deux", NULL]',explanation:'Chaque mot possède sa propre allocation.'},{state:'libérer les mots → libérer words',explanation:'Ne perds pas l’adresse des mots en libérant d’abord le tableau.'}]),
  section('Préparer ft_split',[["/* 1. compter les mots */","Ignorer les séparateurs répétés ; définir le contrat pour une chaîne vide."],["/* 2. allouer le tableau + 1 case */","La case supplémentaire contiendra NULL."],["/* 3. copier chaque mot + '\\0' */","Calculer sa longueur avant de réserver sa mémoire."],["/* 4. nettoyer en cas d’échec */","Libérer tous les mots déjà créés, puis le tableau."],["/* 5. retourner le tableau terminé par NULL */","Le contenu exécutable de ft_split est prévu après consolidation des pointeurs. L’exercice lié révise d’abord la modification via une adresse."]])]),
 ...examBasicsLessons,
-...advancedLessons
+...advancedLessons,
+...packLessons
 ];
+for(const l of lessons){const extra=packLessonSkillLinks[l.id];if(extra)l.skillIds=[...new Set([...l.skillIds,...extra])];}
 // La première compétence d'un exercice est sa compétence principale : on privilégie
 // la leçon qui l'enseigne, puis celle qui partage le plus de compétences.
 export function lessonForSkills(ids:string[]){

@@ -74,6 +74,7 @@ jobs:
           tests/sessions.test.ts
           tests/exercise-access.test.ts
           tests/exam-prep-map.test.ts
+          tests/exam-placements.test.ts
           tests/updates.test.ts
           tests/ui-api.test.ts
           tests/backup-rename.test.ts

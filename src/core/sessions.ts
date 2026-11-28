@@ -7,7 +7,7 @@ import {examProfile} from '../../content/exam-profiles.js';
 // Un exercice par niveau, tiré au hasard, en évitant les sujets des deux dernières simulations.
 export function pickSimulation(s:LearnerState,random=Math.random){
  const recent=new Set(s.sessions.filter(x=>x.kind==='simulation').slice(-2).flatMap(x=>x.exerciseIds));
- return examProfile.levels.map(level=>{const pool=exercises.filter(e=>e.available&&e.difficulty===level);const fresh=pool.filter(e=>!recent.has(e.id));const from=fresh.length?fresh:pool;return from[Math.floor(random()*from.length)].id;});
+ return examProfile.levels.map(level=>{const pool=exercises.filter(e=>e.available&&e.difficulty===level&&!e.exam?.some(p=>p.track==='rank03'||p.track==='rank04'));const fresh=pool.filter(e=>!recent.has(e.id));const from=fresh.length?fresh:pool;return from[Math.floor(random()*from.length)].id;});
 }
 export function simulationScore(session:LearningSession,attempts:{exerciseId:string;correct:boolean|null}[]){
  const points=(id:string)=>examProfile.levelPoints[exerciseById(id).difficulty]??0;const total=session.exerciseIds.reduce((n,id)=>n+points(id),0);

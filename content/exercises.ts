@@ -1,6 +1,8 @@
 import type {Exercise,TestCase} from '../src/core/types.js';
 import {publicExamBank} from './public-exam-bank.js';
 import {advancedExercises} from './advanced-exercises.js';
+import {packExercises,packSpecs} from './packs/index.js';
+import {placementsFor,exerciseKind} from './exam-placements.js';
 import {extendedExercises,mallocExercise} from './advanced-exercises-extended.js';
 const cases=(items:[string,string[],string,boolean?][]):TestCase[]=>items.map(([name,args,expected,hidden=false])=>({name,args,expected,hidden}));
 const base={sourceType:'original' as const,source:'Création originale pour Ft_Next ; entraînement indépendant de l’école 42.',license:'CC0-1.0',version:1,examRelevance:.8,available:true};
@@ -28,6 +30,7 @@ ex({id:'fizzbuzz',title:'FizzBuzz',category:'Nombres',difficulty:3,skills:['fizz
 ex({id:'args',title:'argc / argv',category:'Arguments',difficulty:2,skills:['argv','strings','pointers'],prerequisites:['strlen'],normalTimeTarget:480,hardTimeTarget:300,
  statement:'Écris un programme qui affiche chaque argument utilisateur sur sa propre ligne, dans l’ordre. N’affiche pas le nom du programme. Sans argument, n’affiche rien.',prototype:'int main(int argc, char **argv);',starter:'#include <unistd.h>\n\nint main(int argc, char **argv)\n{\n\n}\n',allowedFunctions:['write'],harness:'',testCases:cases([['Deux arguments',['bonjour','Nova'],'bonjour\nNova\n'],['Sans argument',[],''],['Argument vide',['','x'],'\nx\n',true],['Espace interne',['a b'],'a b\n',true]]),hints:['argv est un tableau de chaînes.','Le premier argument utilisateur se trouve dans argv[1].','Une boucle parcourt les arguments, une autre les caractères.','argv[2][0] désigne le premier caractère du deuxième argument utilisateur.'],solution:'#include <unistd.h>\nint main(int argc,char **argv){int i=1;while(i<argc){int j=0;while(argv[i][j]){write(1,&argv[i][j],1);j++;}write(1,"\\n",1);i++;}return 0;}'}),
 ];
-exercises.push(...advancedExercises,...extendedExercises,mallocExercise);
-for(const spec of publicExamBank)if(!exercises.some(e=>e.id===spec.id))throw new Error('Exercice public non implémenté: '+spec.id);
+exercises.push(...advancedExercises,...extendedExercises,mallocExercise,...packExercises);
+for(const e of exercises){e.exam=placementsFor(e.id);e.kind=exerciseKind(e);}
+for(const spec of [...publicExamBank,...packSpecs])if(!exercises.some(e=>e.id===spec.id))throw new Error('Exercice public non implémenté: '+spec.id);
 export function exerciseById(id:string){const e=exercises.find(e=>e.id===id);if(!e)throw new Error('Exercice inconnu.');return e;}
