@@ -29,7 +29,7 @@ export async function stageApplication(repo, stage) {
     await cp(path.join(repo, name), path.join(stage, name), { recursive: true });
   }
   await mkdir(path.join(stage, 'scripts'), { recursive: true });
-  for (const name of ['services.ts', 'path-identity.ts', 'Containerfile.runner', 'seccomp-runner.json', 'launch-portable.ts', 'portable-launcher-core.ts'])
+  for (const name of ['services.ts', 'path-identity.ts', 'Containerfile.runner', 'seccomp-runner.json'])
     await copyRegularFile(path.join(repo, 'scripts', name), path.join(stage, 'scripts', name), repo);
   for (const name of ['package.json', 'package-lock.json', 'vite.config.ts', 'index.html'])
     await copyRegularFile(path.join(repo, name), path.join(stage, name), repo);
@@ -138,7 +138,7 @@ export async function removeDependencyBins(stage) {
 }
 
 export async function assertCompleteStage(stage) {
-  for (const name of [...kernelFiles, 'launch.sh', 'launch-desktop.sh', 'launch.cmd', 'launch-desktop.cmd', 'scripts/launch-portable.ts', 'scripts/portable-launcher-core.ts']) {
+  for (const name of [...kernelFiles, 'launch.sh', 'launch-desktop.sh', 'launch.cmd', 'launch-desktop.cmd']) {
     if (!(await lstat(path.join(stage, name))).isFile())
       throw new Error(`Paquet portable incomplet : ${name}`);
   }

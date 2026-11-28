@@ -24,7 +24,7 @@ const application = [
   ...requiredApplicationFiles('linux-x64').filter(name => name.startsWith('src/') || name.startsWith('content/')),
   'src/server/index.ts', 'src/server/db.ts', 'content/exercises.ts', 'public/icon.svg', 'dist/index.html',
   'scripts/services.ts', 'scripts/path-identity.ts', 'scripts/Containerfile.runner',
-  'scripts/seccomp-runner.json', 'scripts/launch-portable.ts', 'scripts/portable-launcher-core.ts',
+  'scripts/seccomp-runner.json',
   'package-lock.json', 'vite.config.ts', 'index.html', 'launch.sh', 'launch-desktop.sh', 'launch.cmd', 'launch-desktop.cmd',
 ];
 const optional = [

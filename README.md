@@ -101,7 +101,6 @@ npm start
 
 - `scripts/services.ts` démarre PostgreSQL sur `127.0.0.1:54330` et construit l'image du runner. Ne supprime pas les données Podman existantes.
 - `npm run dev` lance uniquement le serveur en mode watch. Il sert `dist/` : lance `npm run build` au préalable.
-- Les anciens scripts `INSTALL_KALI.sh`, `INSTALL_ARCH.sh` et `INSTALL_WINDOWS.bat` correspondent au parcours historique depuis les sources, avec modifications système. Ce ne sont pas les installateurs de release.
 
 ## Utilisation
 
