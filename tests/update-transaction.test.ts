@@ -696,6 +696,7 @@ process.on('message',m=>{
 import {runSupervisor} from ${JSON.stringify(moduleURL)};
 import {spawn} from 'node:child_process';
 await runSupervisor({
+ detach:false,
  installRoot:process.argv[2],
  probePodman:()=>({argsPrefix:[]}),
  prepareServices:async()=>{},
@@ -757,6 +758,7 @@ import {spawn} from 'node:child_process';
 import {appendFile} from 'node:fs/promises';
 import path from 'node:path';
 await runSupervisor({
+ detach:false,
  installRoot:process.argv[2],probePodman:()=>({argsPrefix:[]}),openBrowser:()=>{},
  prepareServices:()=>appendFile(path.join(process.argv[2],'.local','service-starts'),'started\\n'),
  spawnServer:({node,installRoot,env})=>spawn(node,[${JSON.stringify(serverScript)}],{

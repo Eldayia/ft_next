@@ -171,7 +171,7 @@ test('le staging inclut les sources/dist requis mais exclut secrets, tests et d√
     'src/server/index.ts', 'content/exercises.ts', 'public/icon.svg', 'dist/index.html',
     'scripts/services.ts', 'scripts/path-identity.ts', 'scripts/Containerfile.runner',
     'scripts/seccomp-runner.json', 'scripts/launch-portable.ts', 'scripts/portable-launcher-core.ts',
-    'package.json', 'package-lock.json', 'vite.config.ts', 'index.html', 'launch.sh',
+    'package.json', 'package-lock.json', 'vite.config.ts', 'index.html', 'launch.sh', 'launch-desktop.sh',
     '.local/db.json', 'tests/private.test.ts', 'node_modules/dev-only/index.js',
   ];
   for (const relative of files) {

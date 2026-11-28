@@ -177,7 +177,10 @@ Les jobs utilisent `.local/updates/<jobId>/` pour archive, staging, journal
 opération interrompue. Le runtime du helper est copié hors du payload dans
 `.local/updater-runtime` ; c'est notamment nécessaire sous Windows pour ne pas
 garder le `node.exe` remplacé ouvert. Le redémarrage écrit aussi
-`.local/update-supervisor.log`.
+`.local/update-supervisor.log`. Le superviseur détaché écrit
+`.local/logs/supervisor.log` et les lanceurs de raccourcis
+`.local/logs/launcher.log` ; `.local/supervisor.json` (pid, port, identifiant
+d'instance) est écrit quand l'instance est prête et supprimé à son arrêt.
 
 Le code prévoit un retour à l'ancien payload en cas d'échec du healthcheck et
 une récupération au lancement après interruption. Ce n'est pas une garantie

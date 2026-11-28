@@ -44,7 +44,7 @@ test('le staging Windows copie seulement les entrées applicatives et les docs a
     'scripts/services.ts', 'scripts/path-identity.ts', 'scripts/Containerfile.runner',
     'scripts/seccomp-runner.json', 'scripts/launch-portable.ts', 'scripts/portable-launcher-core.ts',
     'package.json', 'package-lock.json', 'vite.config.ts', 'index.html',
-    'launch.sh', 'launch.cmd', 'README.md', 'PROJECT_STATUS.md', 'docs/INSTALLATION.md',
+    'launch.sh', 'launch-desktop.sh', 'launch.cmd', 'launch-desktop.cmd', 'README.md', 'PROJECT_STATUS.md', 'docs/INSTALLATION.md',
     'docs/PORTABLE-LINUX.md', 'docs/PORTABLE-WINDOWS.md', 'docs/RUNNER_SECURITY.md', 'docs/RELEASES.md',
   ];
   const excluded = [

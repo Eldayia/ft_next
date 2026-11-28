@@ -91,7 +91,9 @@ async function fixture(t: TestContext, platform = 'linux-x64') {
     'scripts/supervisor.mjs': '// supervisor',
     'scripts/update-core.mjs': '// update core',
     'launch.sh': '#!/bin/sh\nexit 0\n',
+    'launch-desktop.sh': '#!/bin/sh\nexit 0\n',
     'launch.cmd': '@echo off\r\n',
+    'launch-desktop.cmd': '@echo off\r\n',
     'install.sh': '#!/bin/sh\n',
     'Install-Ft_Next.cmd': '@echo off\r\n',
     'Install-Ft_Next.ps1': '# installer',
@@ -330,7 +332,7 @@ test('liens relatifs de dépendances restent internes après installation', { sk
   assert.equal(await readFile(path.join(target, 'node_modules/.bin/tsx'), 'utf8'), '// prod');
 });
 
-test('raccourcis Linux menu/bureau user pointent launch.sh et ne remplacent pas un fichier existant', async t => {
+test('raccourcis Linux menu/bureau user pointent launch-desktop.sh et ne remplacent pas un fichier existant', async t => {
   const { source, target, temporary } = await fixture(t);
   const home = path.join(temporary, 'home isolé');
   const data = path.join(home, 'données XDG');
@@ -347,8 +349,12 @@ test('raccourcis Linux menu/bureau user pointent launch.sh et ne remplacent pas 
   const shortcut = await readFile(path.join(desktop, 'com.ft_next.training.desktop'), 'utf8');
   await assertSameDirectory(result.target, target);
   assert.equal(shortcut, linuxDesktopEntry(result.target));
-  assert.match(shortcut, /^Exec=".*launch\.sh"$/m);
-  assert.match(shortcut, /Terminal=true/);
+  assert.match(shortcut, /^Exec=".*launch-desktop\.sh"$/m);
+  assert.match(shortcut, /^Terminal=false$/m);
+  assert.match(shortcut, /^Actions=stop;$/m);
+  assert.match(shortcut, /^\[Desktop Action stop\]$/m);
+  assert.match(shortcut, /^Exec=".*runtime\/bin\/node" ".*scripts\/supervisor\.mjs" --stop$/m);
+  assert.equal((await stat(path.join(result.target, 'launch-desktop.sh'))).mode & 0o777, 0o755);
   assert.doesNotMatch(shortcut, /launch-next|python|powershell/i);
 });
 
@@ -361,7 +367,7 @@ test('format .desktop échappe pourcentages, guillemets, dollars, backticks et s
   assert.ok(exec.includes('\\\\`tick\\\\`'));
   assert.ok(exec.includes('\\\\\"quote\\\\\"'));
   assert.ok(exec.includes('\\\\\\\\slash\\nline'));
-  assert.equal(entry.split('\n').filter((line: string) => line.startsWith('Exec=')).length, 1);
+  assert.equal(entry.split('\n').filter((line: string) => line.startsWith('Exec=')).length, 2);
 });
 
 test('CLI offline --source --target --no-shortcuts fonctionne sans Node système, npm ou Podman sur PATH', async t => {
@@ -413,6 +419,8 @@ test('script raccourcis Windows : temporaire unique, Move no-replace et nettoyag
   assert.ok(script.includes("$root = 'C:\\Users\\été ''quote'' $env:HOME\\Ft_Next'"));
   assert.match(script, /Guid\]::NewGuid\(\)/);
   assert.match(script, /CreateShortcut\(\$temporary\)/);
+  assert.match(script, /\$link\.WindowStyle = 7/);
+  assert.match(script, /TargetPath = Join-Path \$root 'launch-desktop\.cmd'/);
   assert.match(script, /\[IO\.File\]::Move\(\$temporary, \$file\)/);
   assert.match(script, /finally \{\s+\[IO\.File\]::Delete\(\$temporary\)/);
   assert.doesNotMatch(script, /CreateShortcut\(\$file\)|Move\(\$temporary,\s*\$file,|Move-Item|Test-Path -LiteralPath \$file/);
@@ -448,7 +456,7 @@ test('contrat setup isolé : /DIR effectif partout, /NOSHORTCUTS transmis, ancie
   assert.match(inno, /Result := RemoveBackslashUnlessRoot\(ExpandFileName\(Result\)\)/);
   assert.match(inno, /Target := EffectiveTarget\(''\);\s+Result := not DirExists\(Target\) and not FileExists\(Target\)/);
   assert.match(inno, /Payload \+ '" --target "' \+ EffectiveTarget\(''\)/);
-  assert.match(inno, /Filename: "\{code:EffectiveTarget\}\\launch\.cmd"/);
+  assert.match(inno, /Filename: "\{code:EffectiveTarget\}\\launch-desktop\.cmd"/);
   assert.match(inno, /CompareText\(ParamStr\(I\), '\/NOSHORTCUTS'\) = 0/);
   assert.match(inno, /if NoShortcuts then\s+Parameters := Parameters \+ ' --no-shortcuts'/);
   assert.match(inno, /Check: not NoShortcuts/);

@@ -43,8 +43,19 @@ le support informatique plutôt que contourner la politique du poste.
    Vérifier que la ligne de l'archive attendue est bien présente et indique `OK`.
 3. Extraire l'archive dans son **emplacement final et stable**, sans écraser un
    dossier existant, puis exécuter `./launch.sh` depuis le dossier `Ft_Next`.
-4. Garder le terminal ouvert ; Ctrl+C demande l'arrêt de l'application.
-   PostgreSQL et ses données persistantes ne sont pas supprimés.
+   Le lanceur démarre Ft_Next en arrière-plan, ouvre le navigateur et rend la
+   main ; un second lancement ouvre l'instance déjà en marche.
+4. Arrêter depuis le bouton **Quitter Ft_Next** de l'interface (avec
+   confirmation), ou depuis le dossier `Ft_Next` :
+
+   ```sh
+   runtime/bin/node scripts/supervisor.mjs --stop
+   ```
+
+   Quitter arrête aussi le conteneur `ft-next-db` (`podman stop`) ; PostgreSQL
+   et ses données persistantes ne sont pas supprimés. `FT_NEXT_FOREGROUND=1
+   ./launch.sh` garde l'ancien mode au premier plan (Ctrl+C arrête l'application).
+   Journaux : `.local/logs/supervisor.log` et `.local/logs/launcher.log`.
 
 Le serveur écoute seulement sur `127.0.0.1`. Le port est choisi dans l'ordre
 `FT_NEXT_PORT`, `NEXT_PORT`, puis `4318`. Un port occupé provoque un refus.

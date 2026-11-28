@@ -37,7 +37,7 @@ WizardStyle=modern
 Source: "{#PayloadDir}\*"; DestDir: "{tmp}\Ft_Next-payload"; Excludes: ".local,.local\*,.git,.git\*,.github,.github\*,.env,.env.*,.npmrc"; Flags: ignoreversion recursesubdirs createallsubdirs deleteafterinstall
 
 [Run]
-Filename: "{code:EffectiveTarget}\launch.cmd"; Description: "Lancer Ft_Next (Podman et WSL2 doivent etre configures)"; Check: not NoShortcuts; Flags: shellexec nowait postinstall skipifsilent unchecked
+Filename: "{code:EffectiveTarget}\launch-desktop.cmd"; Description: "Lancer Ft_Next (Podman et WSL2 doivent etre configures)"; Check: not NoShortcuts; Flags: shellexec runminimized nowait postinstall skipifsilent unchecked
 
 [Code]
 function NoShortcuts(): Boolean;

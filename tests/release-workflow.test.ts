@@ -437,6 +437,7 @@ test('workflows: double packaging obligatoire, tests CI réutilisés avant packa
   const linuxOnly = [
     'auth.test.ts', 'db-config.test.ts', 'runner.test.ts', 'runner-solutions.test.ts',
     'content-solutions.test.ts', 'services-path-identity.test.ts', 'portable-packaging.test.ts',
+    'supervisor-launch.test.ts',
   ];
   const classified = [...selected(ci), ...linuxOnly].sort();
   assert.equal(new Set(classified).size, classified.length, 'Duplicate or POSIX-only Windows test');

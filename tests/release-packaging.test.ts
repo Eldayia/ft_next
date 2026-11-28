@@ -25,7 +25,7 @@ const application = [
   'src/server/index.ts', 'src/server/db.ts', 'content/exercises.ts', 'public/icon.svg', 'dist/index.html',
   'scripts/services.ts', 'scripts/path-identity.ts', 'scripts/Containerfile.runner',
   'scripts/seccomp-runner.json', 'scripts/launch-portable.ts', 'scripts/portable-launcher-core.ts',
-  'package-lock.json', 'vite.config.ts', 'index.html', 'launch.sh', 'launch.cmd',
+  'package-lock.json', 'vite.config.ts', 'index.html', 'launch.sh', 'launch-desktop.sh', 'launch.cmd', 'launch-desktop.cmd',
 ];
 const optional = [
   'install.sh', 'Install-Ft_Next.ps1', 'Install-Ft_Next.cmd', 'scripts/install-managed.mjs',
@@ -251,7 +251,7 @@ for (const platform of ['linux-x64', 'win32-x64'] as const) {
     ]) assert(names.includes(name), name);
     assert(!names.some(name => /\.bin|\.local|\.git|typescript|private|tests\/|npm-cli/.test(name)));
     // Stable wrappers/bootstrap and operator docs are shipped only by the portable archive.
-    for (const name of ['bootstrap.mjs', 'launch.sh', 'launch.cmd', 'README.md', 'PROJECT_STATUS.md', 'docs/INSTALLATION.md', 'docs/RELEASES.md', 'install.sh'])
+    for (const name of ['bootstrap.mjs', 'launch.sh', 'launch-desktop.sh', 'launch.cmd', 'launch-desktop.cmd', 'README.md', 'PROJECT_STATUS.md', 'docs/INSTALLATION.md', 'docs/RELEASES.md', 'install.sh'])
       assert(!names.includes(name), name);
     const extracted = path.join(temp, 'extracted');
     await extractUpdateBundle({ archive: bundlePath, stageRoot: extracted, expected: { version: '1.2.3', platform } });
@@ -291,7 +291,7 @@ test('archive Linux native : racine Ft_Next et fichiers stables présents, aucun
   });
   const archive = path.join(out, metadata.portable.filename);
   const listing = (await exec('tar', ['-tzf', archive])).stdout;
-  for (const name of ['bootstrap.mjs', 'launch.sh', 'launch.cmd', 'install.sh', 'README.md', 'PROJECT_STATUS.md', 'docs/RELEASES.md', 'runtime/bin/node', 'runtime/LICENSE'])
+  for (const name of ['bootstrap.mjs', 'launch.sh', 'launch-desktop.sh', 'launch.cmd', 'launch-desktop.cmd', 'install.sh', 'README.md', 'PROJECT_STATUS.md', 'docs/RELEASES.md', 'runtime/bin/node', 'runtime/LICENSE'])
     assert(listing.includes(`Ft_Next/${name}\n`), name);
   assert(!listing.split('\n').some(name => /(?:^|\/)(?:\.local|\.git|\.bin|tests|typescript|npm)(?:\/|$)/.test(name)));
   const unpacked = path.join(temp, 'portable-extracted');

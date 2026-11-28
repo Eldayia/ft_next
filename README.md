@@ -105,7 +105,7 @@ npm start
 
 ## Utilisation
 
-1. Lance l'application (`./launch.sh` ou `launch.cmd` pour une release, `npm start` depuis les sources).
+1. Lance l'application : `./launch.sh` ou `launch.cmd` pour une release (le lanceur rend la main et ouvre le navigateur), `npm start` depuis les sources.
 2. Saisis ton blaze. Si tu le réutilises sur la même machine, Ft_Next recharge ton historique local.
 3. Choisis un exercice ou un Sprint, puis travaille dans l'atelier.
 
@@ -116,7 +116,7 @@ FT_NEXT_PORT=4400 npm start
 ```
 
 > [!TIP]
-> Garde le terminal du lanceur ouvert : **Ctrl+C** arrête l'application. Fermer seulement l'onglet du navigateur n'arrête pas le serveur.
+> Une release tourne en arrière-plan : aucun terminal à garder ouvert. Pour l'arrêter, utilise **Quitter Ft_Next** dans le menu latéral (avec confirmation), ou depuis la racine de Ft_Next : `runtime/bin/node scripts/supervisor.mjs --stop` (Linux) ou `runtime\node.exe scripts\supervisor.mjs --stop` (Windows). Un second lancement ouvre l'instance déjà en marche. Quitter arrête aussi le conteneur PostgreSQL `ft-next-db` (`podman stop` ; données et volume `ft-next-postgres` conservés). Fermer seulement l'onglet du navigateur n'arrête pas le serveur.
 
 > [!NOTE]
 > Les raccourcis Linux et Windows créés à l'installation ne sont pas réécrits par la mise à jour automatique. Un raccourci créé par la 0.1.1 lance l'ancienne installation (ancien nom, terminal ouvert) : supprime-le avant d'installer la release suivante, qui ne remplace jamais un raccourci existant, ou lance `launch-desktop.sh` / `launch-desktop.cmd`. Avant de désinstaller la 0.1.1, exporte ta progression (**Compte et réglages** → **Exporter ma progression**) puis importe-la dans la nouvelle installation ; arrête et supprime l'ancien conteneur `next-friends-db` (il occupe `127.0.0.1:54330`) et ne supprime l'ancien volume qu'après cet export. Détails : `docs/RELEASES.md`.

@@ -105,7 +105,7 @@ process.on('message',m=>{if(m?.type==='shutdown')server.close(()=>process.exit(0
     const harness = path.join(directory, 'default-argv-harness.mjs');
     await writeFile(harness, `
 import {runSupervisor} from ${JSON.stringify(new URL('../scripts/supervisor.mjs', import.meta.url).href)};
-await runSupervisor({installRoot:process.argv[2],probePodman:()=>({argsPrefix:[]}),openBrowser:()=>{}});`);
+await runSupervisor({detach:false,installRoot:process.argv[2],probePodman:()=>({argsPrefix:[]}),openBrowser:()=>{}});`);
     supervisor = spawn(process.execPath, [harness, root], {cwd: root,
       env: {...process.env, FT_NEXT_PORT: String(port)}, stdio: ['ignore', 'pipe', 'pipe', 'ipc']});
     let errors = ''; supervisor.stderr!.on('data', data => { errors += data; });

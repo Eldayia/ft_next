@@ -111,15 +111,46 @@ sources en supposant que cela réalise l'adoption.
 
 Portable et installé utilisent le même bootstrap et superviseur de protocole 1.
 Le superviseur vérifie le moteur Podman autorisé, prépare les services et lance
-le serveur Express. L'application React s'ouvre dans le navigateur ; si
-l'ouverture échoue, utiliser l'URL affichée.
+le serveur Express. Lancé par `launch.sh` / `launch.cmd`, il démarre en
+arrière-plan (détaché), ouvre l'application dans le navigateur et rend la main.
+Si l'ouverture échoue, utiliser l'URL affichée.
 
 - Écoute : `127.0.0.1` uniquement.
 - Port : `FT_NEXT_PORT`, puis `NEXT_PORT`, puis `4318`.
 - Un port occupé ou une autre instance incompatible provoque un refus, pas
   l'écrasement d'un processus.
-- Garder le terminal du lanceur ouvert ; Ctrl+C demande l'arrêt de
-  l'application. Fermer seulement un onglet navigateur n'arrête pas le serveur.
+- Un second lancement réutilise l'instance en marche et ouvre son URL.
+- Arrêt : bouton **Quitter Ft_Next** de l'interface (visible seulement en
+  lancement supervisé, avec confirmation), ou
+  `runtime/bin/node scripts/supervisor.mjs --stop` depuis la racine
+  (`runtime\node.exe scripts\supervisor.mjs --stop` sous Windows). Le raccourci
+  Linux « Quitter Ft_Next » exécute cette même commande.
+- Quitter arrête le conteneur `ft-next-db` (`podman stop`, sans suppression),
+  seulement s'il porte l'étiquette `app.ft_next` de cette racine ; les données,
+  le volume `ft-next-postgres` et les identifiants sont conservés.
+  Une passation de mise à jour ou un retour arrière ne l'arrête pas.
+- Fermer seulement un onglet navigateur n'arrête pas le serveur.
+- Ancien mode au premier plan : `FT_NEXT_FOREGROUND=1 ./launch.sh` (Ctrl+C
+  arrête alors le superviseur et `ft-next-db`, comme tout signal d'arrêt).
+- `FT_NEXT_NOTIFY=1` force, `FT_NEXT_NOTIFY=0` supprime la notification
+  desktop (ou la boîte de dialogue Windows) des erreurs de démarrage.
+- Journaux : `.local/logs/supervisor.log` (superviseur détaché, rotation vers
+  `.1` au-delà de 2 Mio) et `.local/logs/launcher.log` (raccourcis Linux et
+  Windows). Les erreurs de démarrage affichent le code, les dernières lignes
+  utiles et le chemin du journal.
+- Raccourcis : Linux `com.ft_next.training.desktop` (`Terminal=false`, lance
+  `launch-desktop.sh`) ; Windows `Ft_Next.lnk` (lance `launch-desktop.cmd`,
+  console minimisée). Ces raccourcis ne sont pas réécrits par une mise à jour
+  automatique et l'installateur ne remplace jamais un raccourci existant : un
+  raccourci créé par la 0.1.1 lance l'ancienne installation. Pour passer de la
+  0.1.1 à la release suivante : exporter sa progression (**Compte et
+  réglages** → **Exporter ma progression**) avant de désinstaller, puis
+  l'importer (**Importer une sauvegarde…**) dans la nouvelle installation ;
+  arrêter/supprimer l'ancien conteneur `next-friends-db` (il occupe
+  `127.0.0.1:54330`, la création de `ft-next-db` échouerait) ; supprimer les
+  anciens raccourcis (`~/.local/share/applications/com.ft_next.training.desktop`
+  et sa copie Bureau ; `Ft_Next.lnk` Windows). Ne supprimer l'ancien volume
+  qu'après l'export : il contient la progression. Voir `docs/RELEASES.md`.
 - PostgreSQL et ses données persistantes ne sont pas supprimés à l'arrêt.
 
 La vérification Linux exige un moteur local/rootless, sans connexion distante.
