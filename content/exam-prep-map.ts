@@ -34,6 +34,18 @@ export const examPrepAxes:ExamPrepAxis[]=[
     description:'Raisonner sur les entiers, les conversions et les représentations binaires.',
     skillIds:['numbers','putnbr','atoi','fizzbuzz','exam.max','exam.is_power_of_2','exam.add_prime_sum','exam.pgcd','exam.print_hex','exam.lcm','exam.tab_mult','exam.ft_atoi_base','exam.fprime','exam.biggest_pal','exam.do_op','exam.reverse_bits','exam.swap_bits','exam.print_bits','exam.options'],
   },
+  {
+    id:'stdin-io',
+    title:'Entrées et tampons',
+    description:'Lire stdin ou un descripteur par morceaux, garder un reste et gérer la fin d’entrée.',
+    skillIds:['exam.broken_gnl','exam.ft_scanf'],
+  },
+  {
+    id:'backtracking',
+    title:'Récursivité et retour arrière',
+    description:'Construire des solutions par choix, exploration et annulation.',
+    skillIds:['exam.permutations'],
+  },
 ];
 
 export type ExamPrepGroup={

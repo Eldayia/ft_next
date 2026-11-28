@@ -31,3 +31,13 @@ test('ids et fichiers attendus sont sûrs pour le runner',()=>{
     for(const f of e.expectedFiles)assert.match(f,SAFE,e.id+' '+f);
   }
 });
+
+test('Rank 03 (lot C1) : placements des sujets réalisables avec le runner actuel',()=>{
+  const expected:Record<string,number>={broken_gnl:1,ft_scanf:1,permutations:2};
+  for(const [id,level] of Object.entries(expected)){
+    const e=exercises.find(item=>item.id===id);
+    assert.ok(e,id);
+    assert.deepEqual(e.exam,[{track:'rank03',level,pool:'current'}],id);
+  }
+  for(const id of ['ft_printf','get_next_line'])assert.ok(!exercises.some(e=>e.id===id),id+' est un projet du cursus, pas un sujet d’examen');
+});
