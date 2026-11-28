@@ -63,6 +63,7 @@ export class UpdateCoordinator {
     if(this.flushing.has(request))return;
     this.releasePending=null;this.request=null;this.restarting=false;this.setLocked(false);
   }
+  async flushParticipants(){await Promise.allSettled([...this.participants].map(participant=>participant.flush()));}
   add(participant:UpdateParticipant){this.participants.add(participant);return()=>{this.participants.delete(participant);};}
   private async prepare(request:string,remote=false){
     if(this.request&&this.request!==request)throw new Error(UPDATE_UNRESPONSIVE);
@@ -238,6 +239,7 @@ export function getUpdateCoordinator(){
   }
   return coordinator;
 }
+export async function flushLocalDrafts(){await coordinator?.flushParticipants();}
 export function updateCoordinationError(){return unavailable;}
 export function updateLocked(){return coordinator?.snapshot()??false;}
 export function useUpdateLocked(){

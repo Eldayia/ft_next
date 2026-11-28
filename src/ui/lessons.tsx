@@ -1,6 +1,6 @@
 import React,{useState,useEffect} from 'react';import {api} from './api';
-export function Lessons({data,initialId,onExercise,action,busy}:any){const [selected,setSelected]=useState<string|null>(initialId??null),[lesson,setLesson]=useState<any>(null),[active,setActive]=useState(0),[line,setLine]=useState(1),[step,setStep]=useState(0),[quick,setQuick]=useState(false),[error,setError]=useState('');
- useEffect(()=>{setLesson(null);setError('');setActive(0);setStep(0);setLine(1);if(selected)api('/lessons/'+selected).then(setLesson).catch(e=>setError(e.message));},[selected]);
+export function Lessons({data,selectedId,onSelect,onExercise,action,busy}:any){const selected:string|null=selectedId??null,setSelected=onSelect,[lesson,setLesson]=useState<any>(null),[active,setActive]=useState(0),[line,setLine]=useState(1),[step,setStep]=useState(0),[quick,setQuick]=useState(false),[error,setError]=useState('');
+ useEffect(()=>{setLesson(null);setError('');setActive(0);setStep(0);setLine(1);let stale=false;if(selected)api('/lessons/'+selected).then(d=>{if(!stale)setLesson(d);}).catch(e=>{if(!stale)setError(e.message);});return()=>{stale=true;};},[selected]);
  if(!selected)return <div className="lesson-grid">{data.lessons.map((l:any)=><button key={l.id} className="lesson-card" onClick={()=>setSelected(l.id)}><small>{l.sectionCount} repères · {l.viewed?'déjà consulté':'à explorer'}</small><h2>{l.title}</h2><p>{l.summary}</p><span>Ouvrir la leçon →</span></button>)}</div>;
  if(!lesson)return <><button className="text-button" onClick={()=>setSelected(null)}>← Toutes les leçons</button><p role={error?'alert':undefined}>{error||'Ouverture de la leçon…'}</p></>;
  const s=lesson.sections[active],viewed=!!data.lessonsViewed[lesson.id];

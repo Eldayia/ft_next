@@ -1,6 +1,8 @@
 import React,{useState,useEffect,useLayoutEffect,useRef} from 'react';
 import {createRoot} from 'react-dom/client';
+import './themes.css';
 import './style.css';
+import {ThemeSelect,useStopped} from './shell';
 import {api} from './api';
 import {Workspace} from './workspace';
 import {UpdateNotice} from './update-notice';
@@ -60,6 +62,7 @@ function App(){
       <button className="primary" disabled={busy}>{busy?'Un instant…':'Entrer →'}</button>
     </form>
     <p className="footnote">Pas de mot de passe. Pas de compte en ligne.<br/>Les données restent sur cet ordinateur.</p>
+    <ThemeSelect/>
   </div></main>;
 
   return (
@@ -70,7 +73,7 @@ function App(){
 }
 
 function Root(){
-  const locked=useUpdateLocked();
+  const locked=useUpdateLocked(),stopped=useStopped();
   useEffect(()=>{
     const coordinator=getUpdateCoordinator();
     const hide=()=>coordinator?.close();
@@ -82,6 +85,6 @@ function Root(){
       coordinator?.close();
     };
   },[]);
-  return <><UpdateNotice/><div inert={locked}><App/></div>{locked&&<div className="update-lock" role="status">Mise à jour : actions et éditeurs temporairement verrouillés…</div>}</>;
+  return <>{!stopped&&<UpdateNotice/>}<div inert={locked}><App/></div>{locked&&<div className="update-lock" role="status">Mise à jour : actions et éditeurs temporairement verrouillés…</div>}</>;
 }
 createRoot(document.getElementById('root')!).render(<Root/>);

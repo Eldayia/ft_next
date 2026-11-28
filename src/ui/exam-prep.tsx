@@ -1,9 +1,9 @@
-import React,{useState} from 'react';
+import React from 'react';
 import {examPrepGroups} from '../../content/exam-prep-map';
 
-export function ExamPrepMap({data,onOpenExercise}:any){
+export function ExamPrepMap({data,onOpenExercise,axis,onAxis}:any){
   const groups=examPrepGroups(data.catalog,data.skills);
-  const [selected,setSelected]=useState<string|null>(null);
+  const selected:string|null=axis??null,setSelected=onAxis;
   const active=groups.find(group=>group.axis.id===selected);
   const included=new Set(groups.flatMap(group=>group.exercises.map((exercise:any)=>exercise.id)));
   const otherExercises=data.catalog.filter((exercise:any)=>exercise.available&&!included.has(exercise.id));

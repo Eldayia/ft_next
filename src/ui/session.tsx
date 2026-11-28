@@ -92,6 +92,7 @@ export function SessionView({session:s,data,busy,action,refresh,Editor,onBack,on
   const attempts=data.attempts.filter((a:any)=>a.sessionId===s.id),current=attempts.at(-1),report=data.postMortems.find((r:any)=>r.session.id===s.id);
   if(s.finishedAt&&report)return (
     <>
+      <button className="text-button back" onClick={onBack}>← Retour aux sessions</button>
       <p className="eyebrow">{sim?'LE CHRONO EST TERMINÉ':'UNE SÉQUENCE DE PLUS'}</p>
       <h1>{sim?'Bilan de simulation':'Bilan du Sprint'}</h1>
       <div className="progress-summary">
@@ -153,7 +154,6 @@ export function SessionView({session:s,data,busy,action,refresh,Editor,onBack,on
           onNext={onRecommendation}
         />;
       })()}
-      <button className="text-button" onClick={onBack}>← Retour aux sessions</button>
     </>
   );
   return <><div className="session-top"><div><span className="pill">{sim?'SIMULATION':'SPRINT'} · {Math.min(s.attemptIds.length,s.exerciseIds.length)} / {s.exerciseIds.length}</span><p>{sim?'Les résultats restent masqués jusqu\'au bilan final.':'Chaque tentative alimente ton parcours.'}</p></div>{sim&&<div className="timer"><strong>{duration(left)}</strong><small>temps restant · aucune pause</small></div>}<button onClick={()=>setConfirmEnd(true)}>Terminer {sim?'la simulation':'le Sprint'}</button></div>{confirmEnd&&<div className="notice"><p>Terminer maintenant clôturera la tentative en cours et conservera les soumissions. Les exercices non tentés seront indiqués dans le bilan.</p><div className="row"><button className="primary" disabled={busy} onClick={()=>action(async()=>{await flushRef.current();await api('/sessions/'+s.id+'/finish',{});setConfirmEnd(false);})}>Clôturer et voir le bilan</button><button onClick={()=>setConfirmEnd(false)}>Continuer</button></div></div>}{current&&<Editor key={current.id} attempt={current} exercise={data.catalog.find((e:any)=>e.id===current.exerciseId)} serverNow={data.serverNow} busy={busy} refresh={refresh} action={action} onBack={()=>{}} onNext={()=>{}} flushRef={flushRef} inSession/>}{current?.status==='finished'&&<div className="session-next"><button className="primary" disabled={busy} onClick={()=>action(async()=>{await api('/sessions/'+s.id+'/next',{});})}>{s.attemptIds.length===s.exerciseIds.length?'Voir le bilan':'Exercice suivant'} →</button></div>}</>;
