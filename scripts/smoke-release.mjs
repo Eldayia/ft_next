@@ -175,13 +175,18 @@ async function smokeInstallation({directory, names, meta, work}) {
   }
   process.stdout.write(result.stdout);
   await smokePayload({payload: target, meta, work: path.join(work, 'installed probe'), installed: true});
-  for (const key of ['HOME', 'APPDATA', 'LOCALAPPDATA', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME'])
-    assert.deepEqual(await readdir(env[key]), [], `Offline installer polluted ${key}`);
-  // Windows may initialise USERPROFILE\AppData, but nothing else, and nothing named Ft_Next.
-  const profile = await readdir(env.USERPROFILE, {recursive: true});
-  const profileTree = `Offline installer polluted USERPROFILE:\n${profile.join('\n')}`;
-  assert.ok((await readdir(env.USERPROFILE)).every(name => name === 'AppData'), profileTree);
-  assert.ok(!profile.some(entry => /ft[\s_-]?next/i.test(path.basename(entry))), profileTree);
+  // Windows initialises per-user OS folders for any child process (profile
+  // AppData, Microsoft\…). Tolerate exactly those top-level entries on Windows;
+  // everything else, and anything named Ft_Next at any depth, is pollution.
+  const osEntries = process.platform === 'win32'
+    ? {USERPROFILE: ['AppData'], APPDATA: ['Microsoft'], LOCALAPPDATA: ['Microsoft']} : {};
+  for (const key of ['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME']) {
+    const tree = await readdir(env[key], {recursive: true});
+    const message = `Offline installer polluted ${key} (${env[key]}):\n${tree.join('\n') || '(empty)'}`;
+    const allowed = osEntries[key] ?? [];
+    assert.ok((await readdir(env[key])).every(name => allowed.includes(name)), message);
+    assert.ok(!tree.some(entry => /ft[\s_-]?next/i.test(path.basename(entry))), message);
+  }
   if (userLocations) {
     assert.deepEqual(await Promise.all(['DesktopDirectory', 'Programs'].map(key => optionalRead(path.join(userLocations[key], 'Ft_Next.lnk')))),
       shortcutsBefore, 'Silent no-shortcuts install changed real Windows shortcuts');
