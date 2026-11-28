@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync,readdirSync} from 'node:fs';
 import {test} from 'node:test';
 import {DEFAULT_THEME,THEMES,THEME_KEY,isThemeId,parseThemeChoice,resolveTheme} from '../src/ui/theme';
 
@@ -20,6 +20,7 @@ function blocks(){
   }
   return result;
 }
+const SYNTAX=['keyword','type','string','number','comment','function','preproc','operator'].map(name=>`syntax-${name}`);
 const channel=(value:number)=>{const c=value/255;return c<=.03928?c/12.92:((c+.055)/1.055)**2.4;};
 const rgb=(hex:string)=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
 const luminance=(hex:string)=>{const [r,g,b]=rgb(hex).map(channel);return .2126*r+.7152*g+.0722*b;};
@@ -89,6 +90,7 @@ test('contrastes lisibles dans chaque thème',()=>{
     check('text-soft/bg-inset',t['text-soft'],t['bg-inset'],4.5);
     check('code-accent/bg-inset',t['code-accent'],t['bg-inset'],4.5);
     check('code-error/bg-inset',t['code-error'],t['bg-inset'],4.5);
+    for(const name of SYNTAX)check(`${name}/bg-inset`,t[name],t['bg-inset'],4.5);
   }
   assert.deepEqual(failures,[]);
 });
@@ -97,4 +99,20 @@ test('style.css ne contient aucune couleur en dur',()=>{
   assert.deepEqual(styleCss.match(/#[0-9a-fA-F]{3,8}\b(?![-\w])/g)??[],[]);
   assert.equal(/\brgba?\(/.test(styleCss),false);
   assert.equal(/color-scheme/.test(styleCss),false);
+});
+
+test('chaque thème définit les jetons de syntaxe en hexadécimal',()=>{
+  for(const [id,tokens] of blocks())for(const name of SYNTAX)assert.match(tokens[name]??'',/^#[0-9a-f]{6}$/,`${id} ${name}`);
+});
+
+test('les modules de l’éditeur n’utilisent aucune couleur littérale',()=>{
+  const dir=new URL('../src/ui/code-editor/',import.meta.url);
+  const files=readdirSync(dir).filter(name=>name.endsWith('.ts'));
+  assert.ok(files.includes('theme.ts'));
+  for(const name of files){
+    const source=readFileSync(new URL(name,dir),'utf8');
+    assert.deepEqual(source.match(/#[0-9a-fA-F]{3,8}\b(?![-\w])/g)??[],[],name);
+    assert.equal(/\brgba?\(|\bhsla?\(/.test(source),false,name);
+  }
+  assert.match(readFileSync(new URL('theme.ts',dir),'utf8'),/var\(--syntax-keyword\)/);
 });
