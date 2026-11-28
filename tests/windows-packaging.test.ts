@@ -91,7 +91,9 @@ test('le packager épingle le ZIP officiel, appelle npm sans shell et passe les 
   assert.match(script, /exec\(process\.execPath, \[npmCli, \.\.\.args\], \{ cwd, shell: false \}\)/);
   assert.match(script, /await npm\(\['run', 'build'\], repo\)/);
   assert.match(script, /await npm\(\['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'\], stage\)/);
-  assert.match(script, /Expand-Archive -LiteralPath \$Archive -DestinationPath \$Destination/);
+  assert.match(script, /Add-Type -AssemblyName System\.IO\.Compression\.FileSystem/);
+  assert.match(script, /\[System\.IO\.Compression\.ZipFile\]::ExtractToDirectory\(\$Archive, \$Destination\)/);
+  assert.doesNotMatch(script, /Expand-Archive/);
   assert.match(script, /'-File', expand, path\.join\(work, nodeZip\), extracted/);
   assert.match(script, /'-File', compress, stage, archiveFile/);
   assert.match(script, /CreateFromDirectory\(\$Source, \$Archive,/);

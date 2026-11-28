@@ -69,7 +69,8 @@ try {
   await writeFile(expand, [
     'param([string]$Archive, [string]$Destination)',
     '$ErrorActionPreference = "Stop"',
-    'Expand-Archive -LiteralPath $Archive -DestinationPath $Destination -Force',
+    'Add-Type -AssemblyName System.IO.Compression.FileSystem',
+    '[System.IO.Compression.ZipFile]::ExtractToDirectory($Archive, $Destination)',
   ].join('\r\n'));
   const extracted = path.join(work, 'extracted');
   await exec(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', expand, path.join(work, nodeZip), extracted], { shell: false });
