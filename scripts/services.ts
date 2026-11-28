@@ -3,8 +3,14 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import {sameInstallationPath} from './path-identity.js';
+import {podmanArgs,resolvePodmanTarget} from './podman-target.mjs';
 
 const root=path.resolve(import.meta.dirname,'..');
+// Direct CLI/legacy source launches get the same local-engine proof as the
+// supervisor, before creating directories, credentials or persistent resources.
+const target=resolvePodmanTarget();
+if(target.connection)process.env.FT_NEXT_PODMAN_CONNECTION=target.connection;
+else delete process.env.FT_NEXT_PODMAN_CONNECTION;
 const local=path.join(root,'.local');
 mkdirSync(local,{recursive:true,mode:0o700});
 
@@ -15,26 +21,7 @@ const {password}=JSON.parse(readFileSync(file,'utf8'));
 const envFile=path.join(local,'postgres.env');
 writeFileSync(envFile,`POSTGRES_USER=next\nPOSTGRES_DB=next\nPOSTGRES_PASSWORD=${password}\n`,{mode:0o600});
 
-function run(args:string[]){return execFileSync('podman',args,{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();}
-
-// Sous Windows, Podman s'exécute dans une machine virtuelle WSL2 qu'il faut
-// créer au premier lancement puis démarrer après chaque redémarrage.
-if(process.platform==='win32'){
-  let ready=false;
-  try{run(['info']);ready=true;}catch{}
-  if(!ready){
-    if(!run(['machine','list','--format','{{.Name}}'])) execFileSync('podman',['machine','init'],{stdio:['ignore','inherit','inherit']});
-    // On garde le message de Podman : c'est lui qui permet de diagnostiquer
-    // (virtualisation désactivée, WSL à mettre à jour, machine corrompue…).
-    let startError='';
-    try{execFileSync('podman',['machine','start'],{encoding:'utf8',stdio:['ignore','pipe','pipe']});}
-    catch(e:any){startError=String(e.stderr||e.stdout||e.message||'').trim();}
-    try{run(['info']);}catch(e:any){
-      const detail=(startError||String(e.stderr||e.message||'')).trim().split('\n').slice(-6).join('\n');
-      throw new Error('La machine Podman ne démarre pas.'+(detail?'\n\nMessage de Podman :\n'+detail:'')+'\n\nEssaie dans PowerShell : wsl --update, puis podman machine start.');
-    }
-  }
-}
+function run(args:string[]){return execFileSync('podman',podmanArgs(args),{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();}
 
 // These resource names and PostgreSQL credentials are persistent data
 // identifiers. Keep them stable across the Ft_Next brand change.

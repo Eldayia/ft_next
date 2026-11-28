@@ -1,0 +1,298 @@
+# Releases et mises à jour de Ft_Next
+
+## Statut et périmètre
+
+**Chantier en cours, pas une annonce de disponibilité.** Le code présent couvre
+le packaging Linux/Windows, les installations neuves et la mise à jour intégrée.
+Les interfaces entre lots, tests, workflows et essais sur machines réelles
+restent à confirmer par validation finale. Aucune nouvelle release, création
+de tag ou opération de push n'a été effectuée dans ce chantier, faute
+d'autorisation explicite.
+
+La distribution cible Linux x64 et Windows 10/11 x64, avec **Node.js 22.23.5**
+embarqué et application locale React/Express préconstruite. Podman reste un
+prérequis préparé séparément : Linux local/rootless ; Windows machine Podman
+locale avec WSL2. Aucun nouveau parcours n'installe silencieusement des paquets
+système ou une VM ; aucun npm/build n'est requis sur le poste utilisateur.
+Voir [Installation](INSTALLATION.md).
+
+## Assets et protocole de release
+
+Pour une version stable `VERSION` (sans prérelease) :
+
+| Asset | Rôle |
+| --- | --- |
+| `Ft_Next-vVERSION-linux-x64.tar.gz` | Portable Linux, `launch.sh` |
+| `Ft_Next-vVERSION-win32-x64.zip` | Portable Windows, `launch.cmd` |
+| `Ft_Next-vVERSION-linux-x64-install.run` | Installateur Linux auto-extractible, payload hors ligne |
+| `Ft_Next-vVERSION-win32-x64-setup.exe` | Setup utilisateur Inno Setup, payload hors ligne, **non signé** |
+| `Ft_Next-vVERSION-linux-x64.update.gz` | Bundle de mise à jour Linux |
+| `Ft_Next-vVERSION-win32-x64.update.gz` | Bundle de mise à jour Windows |
+| `update-manifest.json` | Contrat de mise à jour, schéma/protocole 1, deux plateformes |
+| `SHA256SUMS` | Sommes des archives, installateurs, bundles et manifeste |
+
+Les archives contiennent aussi `install.sh` et
+`Install-Ft_Next.ps1` / `Install-Ft_Next.cmd`. Les installateurs sont
+fresh-only ; ils ne remplacent ni n'adoptent une cible existante.
+Le setup Windows ne dispose d'aucun certificat fourni : les avertissements ou
+blocages SmartScreen doivent être annoncés, pas présentés comme contournés.
+
+**Synchronisation finale requise :** vérifier que génération, tests, smoke et
+listes d'assets utilisent tous les noms ci-dessus, notamment le suffixe Linux
+`-install.run`. Leur présence dans le code ne prouve pas que les artefacts ont
+déjà été construits, testés ou publiés.
+
+Le manifeste lie dépôt `Eldayia/ft_next`, version, tag exact `vVERSION`, commit,
+`minUpdaterProtocol: 1`, `stateCompatibility` et `serviceFingerprint`.
+Chaque bundle de format **`ftnext-gzip-v1`** est borné : taille téléchargée,
+taille décompressée, nombre d'entrées et chemins autorisés sont vérifiés ;
+un fichier `.update.gz` n'est pas une archive portable à lancer manuellement.
+`release.json` décrit la version, la plateforme, le runtime et la compatibilité
+du payload installé. Le runtime téléchargé au packaging est vérifié contre la
+somme officielle de nodejs.org.
+
+## Parcours utilisateur consenti
+
+Le serveur recherche la dernière release **stable** via
+`https://api.github.com/repos/Eldayia/ft_next/releases/latest`.
+Les brouillons et préreleases ne sont pas des offres de mise à jour.
+Les résultats sont mis en cache en mémoire pour 24 h par processus ; une panne,
+un rate limit ou l'absence de métadonnées utilisables n'empêche pas le travail
+local. `FT_NEXT_UPDATE_CHECK=0` désactive le réseau de mise à jour. Ce réglage
+ne rend pas hors ligne un premier téléchargement d'images Podman.
+
+Le comportement implémenté, à valider de bout en bout, est :
+
+1. **Proposer et consentir** à une version précise depuis l'interface. Rien
+   n'est remplacé au seul motif qu'une nouvelle release existe ; si l'offre
+   change, un nouveau consentement est nécessaire.
+2. **Préparer** : télécharger le bundle de la bonne plateforme, vérifier
+   taille/SHA-256/métadonnées, extraire dans un staging privé sous `.local/`.
+   L'interface affiche les phases et la progression du téléchargement.
+3. **Flush des brouillons et coordination** : les onglets participants doivent
+   enregistrer leurs brouillons et confirmer qu'ils sont prêts. Hard,
+   simulation, action incompatible ou onglet non répondant empêche
+   l'application de la mise à jour. Terminer les activités et préserver le
+   travail avant de fermer/recharger les autres onglets.
+4. **Mettre à jour et redémarrer** : le superviseur bloque les nouvelles actions,
+   attend l'état quiescent, passe la main au helper puis arrête le serveur avant
+   le remplacement. Les onglets sont verrouillés pendant cette phase.
+5. **Vérifier et reconnecter** : la nouvelle instance doit répondre avec la
+   version attendue et une identité d'instance différente avant rechargement
+   des onglets. Une perte de connexion n'est jamais une preuve de succès.
+
+La coordination navigateur repose sur Web Locks et BroadcastChannel pour les
+onglets du même contexte navigateur. Elle n'est pas une garantie de sauvegarde
+de brouillons ouverts dans un autre profil/navigateur ou une ancienne interface.
+Fermer proprement ces autres clients après avoir sauvegardé leur travail avant
+une mise à jour. Sans API de coordination disponible, ne pas forcer l'opération.
+
+## Installation reconnue et refus de compatibilité
+
+Le marqueur `.local/installation.json` contient :
+
+```json
+{
+  "schema": 1,
+  "mode": "portable",
+  "platform": "linux-x64",
+  "updaterProtocol": 1
+}
+```
+
+Les autres valeurs reconnues sont `mode: "installed"` et
+`platform: "win32-x64"`. Ce marqueur est produit par les nouveaux parcours ;
+ce n'est pas un fichier à créer à la main pour transformer un checkout source
+en installation supportée.
+
+La mise à jour automatique échoue fermée si :
+
+- plateforme non prise en charge, checkout source/Git, marqueur ou métadonnées
+  invalides, lancement non supervisé ;
+- protocole incompatible, `stateCompatibility` différent ou
+  `serviceFingerprint` différent de l'installation reconnue ;
+- bundle altéré, métadonnées incohérentes, chemins dangereux, limite dépassée,
+  verrou détenu ou récupération précédente non résolue ;
+- activité incompatible, flush impossible ou coordination des onglets échouée.
+
+L'empreinte des services couvre les fichiers d'identité, préparation Podman,
+runner et initialisation DB prévus dans `SERVICE_FILES` du noyau de mise à jour.
+Une release modifiant ces éléments ne doit pas être forcée via l'auto-update :
+elle nécessite une migration contrôlée. Il n'existe pas de rollback général des
+services, du schéma SQL ou d'une migration destructive.
+
+`bootstrap.mjs` et les lanceurs `launch.sh` / `launch.cmd` sont des points
+d'entrée **stables de protocole 1**, hors remplacement par les bundles.
+Un changement de ce protocole impose une migration contrôlée, et non une
+promesse que le bootstrap sera auto-remplacé.
+
+## Persistance, récupération et limites opérationnelles
+
+L'updater garde la **même racine**. `.local/` est exclu du payload remplaçable
+et préservé ; le volume PostgreSQL réel `next-friends-postgres`, le conteneur
+`next-friends-db`, leurs identifiants et l'étiquette propriétaire liée au chemin
+racine ne doivent pas être renommés ou supprimés.
+
+Les jobs utilisent `.local/updates/<jobId>/` pour archive, staging, journal
+`job.json`, `backup/` du code et copie du helper. `active.json` /
+`recovery.json` sous `.local/updates/` permettent de suivre et récupérer une
+opération interrompue. Le runtime du helper est copié hors du payload dans
+`.local/updater-runtime` ; c'est notamment nécessaire sous Windows pour ne pas
+garder le `node.exe` remplacé ouvert. Le redémarrage écrit aussi
+`.local/update-supervisor.log`.
+
+Le code prévoit un retour à l'ancien payload en cas d'échec du healthcheck et
+une récupération au lancement après interruption. Ce n'est pas une garantie
+absolue face à une panne disque, droits modifiés, antivirus bloquant un
+renommage, journal corrompu ou processus impossible à arrêter.
+La validation finale doit exercer ces cas, particulièrement sous Windows.
+
+**Le backup/rollback concerne le code uniquement.** Il ne sauvegarde pas la
+base et ne restaure pas les données après une migration SQL destructive.
+Avant une opération risquée, exporter la progression et prévoir une sauvegarde
+PostgreSQL adaptée, plus les secrets/configurations `.local/`. Une copie de
+`.local/` seule ne contient pas les données du volume PostgreSQL.
+
+En cas d'état inconnu ou de redémarrage non confirmé :
+
+- Ne pas conclure que la mise à jour a réussi ; ne pas relancer un installateur
+  neuf, extraire une archive par-dessus ou lancer une seconde instance à l'aveugle.
+- Préserver le travail, les journaux et les backups ; vérifier les processus
+  actifs avant une relance par le lanceur stable au même chemin.
+- Si la récupération refuse de continuer, faire diagnostiquer l'état sans
+  supprimer manuellement les verrous/journaux, `.local/` ou les volumes.
+
+Les anciennes installations source/Git ne sont pas automatiquement adoptées.
+Leur transition exige sauvegardes et migration en place contrôlée au même
+chemin ; cette procédure reste hors couverture. Ne pas déplacer ou supprimer
+le dossier historique pour contourner un refus.
+
+## Intégrité et limites de confiance
+
+Les téléchargements passent par HTTPS avec validation TLS et restrictions des
+URLs/redirections attendues. Le manifeste, les tailles et les SHA-256 assurent
+la cohérence des fichiers et leur intégrité de transport par rapport aux
+métadonnées de la release.
+
+**Ce n'est pas une signature cryptographique d'éditeur indépendante.**
+Un attaquant contrôlant le compte/dépôt GitHub ou sa chaîne de publication
+pourrait modifier ensemble payload et hashs. Ni `SHA256SUMS`, ni le manifeste,
+ni un digest fourni par la même plateforme ne protège contre cette compromission.
+Les binaires Windows ne sont pas signés ; aucune signature fictive ou garantie
+SmartScreen n'est annoncée.
+
+## Préparer une release — mainteneurs
+
+Les commandes suivantes sont des instructions **à exécuter ultérieurement**,
+pas des opérations effectuées par ce chantier. Ne pas créer de tag, pousser ou
+publier sans autorisation explicite.
+
+### 1. Vérifier le code et les deux plateformes sans publication
+
+Sur le poste Linux de développement préparé avec Podman/Chromium :
+
+```sh
+npm ci
+npx tsx scripts/services.ts
+npm run build
+npm test
+npm run test:e2e
+```
+
+Le développeur doit contrôler que les nouveaux tests de mise à jour et de
+récupération sont bien exécutés, notamment les E2E ajoutés : la présence d'un
+fichier de test ne l'ajoute pas automatiquement à `test:e2e`.
+
+Après autorisation de pousser la branche de travail, déclencher uniquement la
+validation/production d'artefacts du workflow de release :
+
+```sh
+gh workflow run release.yml --repo Eldayia/ft_next --ref NOM_DE_BRANCHE -f publish=false
+```
+
+Un dispatch de branche avec `publish=false` doit construire/tester/package les
+deux plateformes et assembler les assets, **sans publier**. Un dispatch de
+branche avec `publish=true` doit échouer aux gardes, pas créer une release.
+
+### 2. Packaging local facultatif, sur chaque hôte natif
+
+Linux x64 (choisir un nouveau dossier de sortie) :
+
+```sh
+OUTPUT_DIR=release-linux node scripts/package-linux.mjs
+node scripts/assemble-release.mjs installer --metadata-dir release-linux
+node scripts/smoke-release.mjs --metadata-dir release-linux
+```
+
+Windows x64 natif, PowerShell, avec Inno Setup installé préalablement sur le
+poste de packaging :
+
+```powershell
+$env:OUTPUT_DIR = 'release-windows'
+node scripts/package-windows.mjs
+$env:ISCC_PATH = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+node scripts/assemble-release.mjs installer --metadata-dir release-windows
+node scripts/smoke-release.mjs --metadata-dir release-windows
+```
+
+Les packagers reconstruisent l'interface et vérifient le runtime embarqué.
+Après récupération des deux dossiers issus du **même commit/version**, sur
+un poste d'assemblage avec le checkout correspondant :
+
+```sh
+node scripts/assemble-release.mjs assemble --metadata-dir release-linux --metadata-dir release-windows --output-dir release-final --commit "$(git rev-parse HEAD)"
+```
+
+L'assemblage vérifie les deux plateformes, versions, empreintes de services et
+hashs, puis produit le manifeste et `SHA256SUMS` dans un nouveau dossier.
+Il ne publie pas. Les métadonnées intermédiaires ne sont pas des assets publics.
+
+### 3. Publication uniquement après validation et autorisation
+
+La version stable de `package.json` doit être exactement `VERSION`.
+Faire approuver le commit, le numéro et les preuves de validation avant toute
+création/poussée du tag. Les commandes ci-dessous ont un effet distant :
+
+```sh
+git tag -a vVERSION -m "Ft_Next vVERSION" COMMIT_APPROUVE
+git push origin refs/tags/vVERSION
+```
+
+Le push du tag déclenche la publication prévue par le workflow. Celui-ci
+ne crée jamais de tag : il exige un tag stable exact `vVERSION`, existant
+sur le dépôt distant et résolvant au commit du checkout/version du package.
+Pour un tag distant déjà approuvé, un dispatch explicite est également prévu :
+
+```sh
+gh workflow run release.yml --repo Eldayia/ft_next --ref vVERSION -f publish=true
+```
+
+Ne pas exécuter les deux parcours simultanément. Les jobs Linux et Windows
+doivent tous deux avoir réussi, puis l'assemblage être complet, **avant**
+création/reprise d'une draft et upload. Le job de publication revalide
+l'identité, les fichiers et les octets relus sur GitHub avant de publier.
+Seul ce job dispose de `contents: write` ; tests et packaging restent en
+lecture. Une relance ne peut reprendre qu'une draft d'identité strictement
+identique ; une release déjà publiée ou une draft différente n'est pas écrasée.
+
+## Validation finale à consigner
+
+- Linux : build, suite complète de tests et E2E avec PostgreSQL/Podman/Chromium.
+- Windows natif : build, sélection explicite de tests purs, archive avec
+  dépendances Windows, runtime embarqué, setup utilisateur et smoke hors ligne.
+  **Cela ne valide pas une VM Podman/WSL2 ni le runner C de bout en bout.**
+- Essais réels Linux cible et Windows avec WSL2/machine Podman locale : premier
+  lancement, persistance, runner, arrêt, refus de connexion distante/ambiguë.
+- Portable et installé : consentement, flush des brouillons, autres onglets,
+  activité incompatible, panne réseau, hash invalide, espace insuffisant,
+  interruption/relance, rollback et absence de perte des données.
+- Vérifier les chemins avec espaces/Unicode, les verrous de fichiers et
+  les restrictions antivirus/politiques réelles Windows.
+- Confirmer noms d'assets, marqueurs, protocole, API/UI et inclusion effective
+  des nouveaux tests dans les commandes CI finales.
+- Exécuter le dispatch de branche sans publication et conserver les résultats ;
+  ne pas présenter des workflows écrits mais non exécutés comme validés.
+
+Les succès et échecs devront être consignés après exécution avec leurs preuves.
+Cette documentation ne revendique aucune nouvelle publication ni validation
+Podman Windows complète.

@@ -25,7 +25,7 @@ test('cache TTL, déduplication concurrente et erreurs temporairement mises en c
   const check = createUpdateChecker({now: () => time, request: async () => { calls++; await Promise.resolve(); return null; }});
   const [a, b] = await Promise.all([check(), check()]);
   assert.equal(calls, 1);
-  assert.equal(a.cachedUntil, 100 + 24 * 60 * 60 * 1000);
+  assert.equal(a.cachedUntil, 100 + 60 * 1000);
   assert.equal(b.available, false);
   await check(); assert.equal(calls, 1);
   time += 24 * 60 * 60 * 1000 + 1;

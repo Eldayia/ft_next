@@ -1,0 +1,616 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp, mkdir, writeFile, readFile, rm, copyFile, rename, lstat, chmod} from 'node:fs/promises';
+import path from 'node:path';
+import {tmpdir} from 'node:os';
+import {spawn} from 'node:child_process';
+import {createServer} from 'node:net';
+import {pathToFileURL} from 'node:url';
+import {setTimeout as delay} from 'node:timers/promises';
+import {createUpdateBundle} from '../scripts/update-bundle.mjs';
+import {rewriteUpdateBundle, writeProductionFixture} from './update-fixture';
+import {SERVICE_FILES, serviceFingerprint, createUpdateJob, updateUpdateJob, abandonUpdateJob,
+  stageUpdateJob, readUpdateJob, updatePaths, prepareUpdateHandoff, cancelUpdateHandoff,
+  applyStagedUpdate, recoverPendingUpdate, atomicJSON, acquireHelperLock, readActiveUpdateJob} from '../scripts/update-core.mjs';
+
+const platform = process.platform === 'win32' ? 'win32-x64' : 'linux-x64';
+const temp = async () => {
+  const parent = process.platform === 'win32' ? tmpdir() : '/tmp/opencode';
+  await mkdir(parent, {recursive: true});
+  return mkdtemp(path.join(parent, 'ft-next-transaction-'));
+};
+async function file(root: string, name: string, content: string) {
+  await mkdir(path.dirname(path.join(root, name)), {recursive: true});
+  await writeFile(path.join(root, name), content);
+}
+async function app(root: string, version: string) {
+  await writeProductionFixture(root, {version, platform});
+  for (const name of SERVICE_FILES) await file(root, name, `// ${name}\n`);
+  for (const name of ['src/server/index.ts', 'scripts/supervisor.mjs', 'scripts/update-core.mjs',
+    'scripts/update-helper.mjs', 'scripts/update-bundle.mjs', 'scripts/podman-target.mjs',
+    'node_modules/tsx/dist/loader.mjs', 'runtime/LICENSE', 'NODE-LICENSE'])
+    await file(root, name, `${version}\n`);
+  await file(root, platform === 'win32-x64' ? 'runtime/node.exe' : 'runtime/bin/node', version);
+  await file(root, 'package.json', JSON.stringify({name: 'ft_next', version, type: 'module'}));
+  await file(root, 'release.json', JSON.stringify({name: 'Ft_Next', version, platform, node: 'v22.23.5', updaterProtocol: 1,
+    stateCompatibility: 1, serviceFingerprint: await serviceFingerprint(root)}));
+}
+async function fixture() {
+  const directory = await temp(), root = path.join(directory, 'installed'), next = path.join(directory, 'next');
+  await app(root, '0.1.0'); await app(next, '0.2.0');
+  await file(root, '.local/installation.json', JSON.stringify({schema: 1, mode: 'installed', platform, updaterProtocol: 1}));
+  await file(root, '.local/db.json', '{"password":"secret"}');
+  await file(root, '.local/browser-profile/persistent', 'cookies');
+  await file(root, 'custom-settings.json', 'user settings');
+  await file(root, 'bootstrap.mjs', 'stable bootstrap');
+  await file(root, 'launch.cmd', 'stable launcher');
+  const job = await createUpdateJob({installRoot: root, version: '0.2.0', platform});
+  await createUpdateBundle({sourceRoot: next, destination: job.archivePath, version: '0.2.0', platform});
+  return {directory, root, next, ...job};
+}
+async function preserved(root: string) {
+  assert.equal(await readFile(path.join(root, '.local/db.json'), 'utf8'), '{"password":"secret"}');
+  assert.equal(await readFile(path.join(root, '.local/browser-profile/persistent'), 'utf8'), 'cookies');
+  assert.equal(await readFile(path.join(root, 'custom-settings.json'), 'utf8'), 'user settings');
+  assert.equal(await readFile(path.join(root, 'bootstrap.mjs'), 'utf8'), 'stable bootstrap');
+  assert.equal(await readFile(path.join(root, 'launch.cmd'), 'utf8'), 'stable launcher');
+}
+test('fingerprint is deterministic, CRLF-independent and sensitive to content', async () => {
+  const directory = await temp();
+  try {
+    for (const name of SERVICE_FILES) await file(directory, name, 'first\nsecond\n');
+    const initial = await serviceFingerprint(directory);
+    for (const name of SERVICE_FILES) await file(directory, name, 'first\r\nsecond\r\n');
+    assert.equal(await serviceFingerprint(directory), initial);
+    await file(directory, SERVICE_FILES[0], 'different\n');
+    assert.notEqual(await serviceFingerprint(directory), initial);
+    await rm(path.join(directory, SERVICE_FILES[1]));
+    await assert.rejects(serviceFingerprint(directory));
+  } finally { await rm(directory, {recursive: true, force: true}); }
+});
+test('checkout, downgrade, unknown platform and concurrent job are refused', async () => {
+  const f = await fixture();
+  try {
+    await assert.rejects(createUpdateJob({installRoot: f.root, version: '0.3.0', platform}), /UPDATE_BUSY/);
+    await assert.rejects(createUpdateJob({installRoot: f.root, version: '0.1.0', platform}), /NOT_NEWER/);
+    await mkdir(path.join(f.root, '.git'));
+    await assert.rejects(createUpdateJob({installRoot: f.root, version: '0.3.0', platform}), /UNSUPPORTED_INSTALLATION/);
+  } finally { await rm(f.directory, {recursive: true, force: true}); }
+});
+test('progress is bounded and failure releases the active job without touching data', async () => {
+  const f = await fixture();
+  try {
+    await updateUpdateJob(f.root, f.jobId, {downloadedBytes: 123, phase: 'verifying'});
+    assert.equal((await readUpdateJob(f.root, f.jobId)).downloadedBytes, 123);
+    await assert.rejects(updateUpdateJob(f.root, f.jobId, {downloadedBytes: -1}));
+    await assert.rejects(updateUpdateJob(f.root, f.jobId, {phase: 'committed' as any}));
+    await abandonUpdateJob(f.root, f.jobId, 'DOWNLOAD_FAILED');
+    assert.equal((await readUpdateJob(f.root, f.jobId)).errorCode, 'DOWNLOAD_FAILED');
+    await assert.rejects(lstat(updatePaths(f.root, f.jobId).active), {code: 'ENOENT'});
+    await preserved(f.root);
+    await createUpdateJob({installRoot: f.root, version: '0.3.0', platform});
+  } finally { await rm(f.directory, {recursive: true, force: true}); }
+});
+test('an abandoned preparation without marker is reconciled at next bootstrap', async () => {
+  const f = await fixture();
+  try {
+    assert.equal((await recoverPendingUpdate(f.root))?.errorCode, 'UPDATE_INTERRUPTED');
+    assert.equal((await readUpdateJob(f.root, f.jobId)).phase, 'failed');
+    assert.equal(await recoverPendingUpdate(f.root), null);
+    await createUpdateJob({installRoot: f.root, version: '0.2.0', platform});
+    await preserved(f.root);
+  } finally { await rm(f.directory, {recursive: true, force: true}); }
+});
+test('active job status is public and staged state survives restart without application', async () => {
+  const f = await fixture();
+  try {
+    await stageUpdateJob({installRoot: f.root, jobId: f.jobId});
+    assert.deepEqual(await readActiveUpdateJob(f.root), {id: f.jobId, targetVersion: '0.2.0', phase: 'staged'});
+    assert.equal((await recoverPendingUpdate(f.root))?.phase, 'staged');
+    assert.equal(JSON.parse(await readFile(path.join(f.root, 'package.json'), 'utf8')).version, '0.1.0');
+    await assert.rejects(lstat(updatePaths(f.root, f.jobId).recovery), {code: 'ENOENT'});
+    await abandonUpdateJob(f.root, f.jobId);
+    assert.equal(await readActiveUpdateJob(f.root), null);
+    await atomicJSON(updatePaths(f.root, f.jobId).active, {schema: 1, jobId: '../../escape'});
+    await assert.rejects(readActiveUpdateJob(f.root), /INVALID_JOB_ID/);
+  } finally { await rm(f.directory, {recursive: true, force: true}); }
+});
+test('staging refuses changed services or incompatible state and releases its lock', async t => {
+  for (const change of ['services', 'state']) await t.test(change, async () => {
+    const f = await fixture();
+    try {
+      if (change === 'services') {
+        await rm(f.archivePath);
+        await file(f.next, SERVICE_FILES[0], 'changed service');
+        const metadata = JSON.parse(await readFile(path.join(f.next, 'release.json'), 'utf8'));
+        await file(f.next, 'release.json', JSON.stringify({...metadata, serviceFingerprint: await serviceFingerprint(f.next)}));
+        await createUpdateBundle({sourceRoot: f.next, destination: f.archivePath, version: '0.2.0', platform});
+      } else {
+        await rewriteUpdateBundle(f.archivePath, files => {
+          const metadata = JSON.parse(files.get('release.json')!.toString('utf8'));
+          files.set('release.json', Buffer.from(JSON.stringify({...metadata, stateCompatibility: 2})));
+        });
+      }
+      await assert.rejects(stageUpdateJob({installRoot: f.root, jobId: f.jobId}), /INCOMPATIBLE|APPLICATION_IDENTITY/);
+      assert.equal((await readUpdateJob(f.root, f.jobId)).phase, 'failed');
+      await assert.rejects(lstat(updatePaths(f.root, f.jobId).active), {code: 'ENOENT'});
+      await preserved(f.root);
+    } finally { await rm(f.directory, {recursive: true, force: true}); }
+  });
+});
+test('incomplete handcrafted application is rejected before backup, rename or healthcheck', async t => {
+  for (const prefix of ['content/', 'dist/', 'commented-index', 'unclosed-comment']) await t.test(prefix, async () => {
+    const f = await fixture();
+    try {
+      await rewriteUpdateBundle(f.archivePath, files => {
+        if (prefix === 'commented-index' || prefix === 'unclosed-comment')
+          files.set('dist/index.html', Buffer.from(`<!doctype html><!-- <script src="/assets/app.js"></script>${prefix === 'commented-index' ? ' -->' : ''}`));
+        else for (const name of files.keys()) if (name.startsWith(prefix)) files.delete(name);
+      });
+      await assert.rejects(stageUpdateJob({installRoot: f.root, jobId: f.jobId}), /INCOMPLETE_UPDATE|MISSING_UI_ENTRY/);
+      let checks = 0;
+      await assert.rejects(applyStagedUpdate({installRoot: f.root, jobId: f.jobId,
+        startAndCheck: async () => { checks++; return {healthy: true}; }}), /NOT_DRAINED|NOT_ACTIVE/);
+      assert.equal(checks, 0);
+      await assert.rejects(lstat(updatePaths(f.root, f.jobId).backupRoot), {code: 'ENOENT'});
+      assert.equal(await readFile(path.join(f.root, 'content/exercises.ts'), 'utf8'),
+        await readFile(path.join(f.next, 'content/exercises.ts'), 'utf8'));
+      assert.equal(JSON.parse(await readFile(path.join(f.root, 'package.json'), 'utf8')).version, '0.1.0');
+      await preserved(f.root);
+    } finally { await rm(f.directory, {recursive: true, force: true}); }
+  });
+});
+test('handoff and apply recheck UI/content completeness after staging', async t => {
+  for (const step of ['handoff', 'apply']) await t.test(step, async () => {
+    const f = await fixture();
+    try {
+      await stageUpdateJob({installRoot: f.root, jobId: f.jobId});
+      if (step === 'apply') await prepareUpdateHandoff(f.root, f.jobId);
+      await rm(path.join(f.stageRoot, step === 'handoff' ? 'content' : 'dist/assets/app.js'), {recursive: true});
+      let checks = 0;
+      if (step === 'handoff') await assert.rejects(prepareUpdateHandoff(f.root, f.jobId), /INCOMPLETE_UPDATE/);
+      else await assert.rejects(applyStagedUpdate({installRoot: f.root, jobId: f.jobId,
+        startAndCheck: async () => { checks++; return {healthy: true}; }}), /INCOMPLETE_UPDATE/);
+      assert.equal(checks, 0);
+      await assert.rejects(lstat(updatePaths(f.root, f.jobId).backupRoot), {code: 'ENOENT'});
+      assert.equal(JSON.parse(await readFile(path.join(f.root, 'package.json'), 'utf8')).version, '0.1.0');
+      await preserved(f.root);
+    } finally { await rm(f.directory, {recursive: true, force: true}); }
+  });
+});
+test('commit replaces managed paths and licenses only, preserving root/secret/profile/settings', async () => {
+  const f = await fixture();
+  try {
+    await stageUpdateJob({installRoot: f.root, jobId: f.jobId});
+    const handoff = await prepareUpdateHandoff(f.root, f.jobId);
+    assert.notEqual(handoff.node, process.execPath);
+    assert.ok(handoff.node.includes(path.join('.local', 'updater-runtime')));
+    const result = await applyStagedUpdate({installRoot: f.root, jobId: f.jobId, startAndCheck: async options => {
+      assert.equal(options.version, '0.2.0');
+      assert.equal(JSON.parse(await readFile(path.join(f.root, 'package.json'), 'utf8')).version, '0.2.0');
+      return {healthy: true};
+    }});
+    assert.equal(result.phase, 'committed');
+    assert.equal(await readFile(path.join(f.root, 'NODE-LICENSE'), 'utf8'), '0.2.0\n');
+    await preserved(f.root);
+    await assert.rejects(lstat(updatePaths(f.root, f.jobId).recovery), {code: 'ENOENT'});
+    assert.equal(await recoverPendingUpdate(f.root), null);
+  } finally { await rm(f.directory, {recursive: true, force: true}); }
+});
+test('failed health rolls back files, runtime and licenses, preserving data', async () => {
+  const f = await fixture();
+  try {
+    await stageUpdateJob({installRoot: f.root, jobId: f.jobId});
+    await prepareUpdateHandoff(f.root, f.jobId);
+    await assert.rejects(applyStagedUpdate({installRoot: f.root, jobId: f.jobId, startAndCheck: async () => {
+      throw new Error('health failed');
+    }}), /health failed/);
+    assert.equal((await readUpdateJob(f.root, f.jobId)).phase, 'rolled-back');
+    assert.equal(JSON.parse(await readFile(path.join(f.root, 'package.json'), 'utf8')).version, '0.1.0');
+    assert.equal(await readFile(path.join(f.root, 'NODE-LICENSE'), 'utf8'), '0.1.0\n');
+    await preserved(f.root);
+  } finally { await rm(f.directory, {recursive: true, force: true}); }
+});
+test('drain abort leaves application files untouched and clears recovery marker', async () => {
+  const f = await fixture();
+  try {
+    await stageUpdateJob({installRoot: f.root, jobId: f.jobId});
+    await prepareUpdateHandoff(f.root, f.jobId);
+    await cancelUpdateHandoff(f.root, f.jobId);
+    assert.equal((await readUpdateJob(f.root, f.jobId)).errorCode, 'UPDATE_DRAIN_TIMEOUT');
+    assert.equal(JSON.parse(await readFile(path.join(f.root, 'package.json'), 'utf8')).version, '0.1.0');
+    await assert.rejects(lstat(updatePaths(f.root, f.jobId).recovery), {code: 'ENOENT'});
+    await preserved(f.root);
+  } finally { await rm(f.directory, {recursive: true, force: true}); }
+});
+test('recovery handles a crash immediately after old/new rename, before journal flush', async t => {
+  for (const newMoved of [false, true]) await t.test(`newMoved=${newMoved}`, async () => {
+    const f = await fixture();
+    try {
+      await stageUpdateJob({installRoot: f.root, jobId: f.jobId});
+      await prepareUpdateHandoff(f.root, f.jobId);
+      const p = updatePaths(f.root, f.jobId);
+      await mkdir(p.backupRoot);
+      const journal = JSON.parse(await readFile(p.journal, 'utf8'));
+      await atomicJSON(p.journal, {...journal, phase: 'switching', moves: [
+        {relativePath: 'src', hadOld: true, hasNew: true, oldMoved: false, newMoved: false},
+      ]});
+      await rename(path.join(f.root, 'src'), path.join(p.backupRoot, 'src'));
+      if (newMoved) await rename(path.join(p.stageRoot, 'src'), path.join(f.root, 'src'));
+      assert.equal((await recoverPendingUpdate(f.root))?.phase, 'rolled-back');
+      assert.equal(await readFile(path.join(f.root, 'src/server/index.ts'), 'utf8'), '0.1.0\n');
+      assert.equal(await recoverPendingUpdate(f.root), null);
+      await preserved(f.root);
+    } finally { await rm(f.directory, {recursive: true, force: true}); }
+  });
+});
+test('a real abrupt process death between rename and flush is recoverable', async () => {
+  const f = await fixture();
+  try {
+    await stageUpdateJob({installRoot: f.root, jobId: f.jobId}); await prepareUpdateHandoff(f.root, f.jobId);
+    const moduleURL = new URL('../scripts/update-core.mjs', import.meta.url).href;
+    const script = `import {applyStagedUpdate} from ${JSON.stringify(moduleURL)};
+await applyStagedUpdate({installRoot:process.argv[1],jobId:process.argv[2],
+checkpoint(){process.exit(73)}});`;
+    const code = await new Promise<number | null>((resolve, reject) => {
+      const child = spawn(process.execPath, ['--input-type=module', '-e', script, f.root, f.jobId], {stdio: 'pipe'});
+      let stderr = ''; child.stderr.on('data', data => { stderr += data; });
+      child.once('error', reject); child.once('exit', code => {
+        if (code !== 73) reject(new Error(stderr)); else resolve(code);
+      });
+    });
+    assert.equal(code, 73);
+    assert.equal((await recoverPendingUpdate(f.root))?.phase, 'rolled-back');
+    assert.equal(await readFile(path.join(f.root, 'src/server/index.ts'), 'utf8'), '0.1.0\n');
+    await preserved(f.root);
+  } finally { await rm(f.directory, {recursive: true, force: true}); }
+});
+test('invalid recovery paths and a live helper lock are refused', async () => {
+  const f = await fixture();
+  try {
+    const unlock = await acquireHelperLock(f.root);
+    await assert.rejects(acquireHelperLock(f.root), /BUSY/);
+    await unlock();
+    await atomicJSON(updatePaths(f.root, f.jobId).recovery, {schema: 1, jobId: '../../escape'});
+    await assert.rejects(recoverPendingUpdate(f.root), /INVALID_JOB_ID/);
+    await preserved(f.root);
+  } finally { await rm(f.directory, {recursive: true, force: true}); }
+});
+
+// This is a fixture application, NOT a production bypass. It is supplied as the
+// application payload and uses real Node processes, HTTP, IPC and runtime files.
+const fixtureSupervisor = `
+import http from 'node:http';
+import {readFile,writeFile} from 'node:fs/promises';
+import {randomBytes} from 'node:crypto';
+import path from 'node:path';
+import {pathToFileURL} from 'node:url';
+export async function runSupervisor(){
+ const root=process.cwd(),local=path.join(root,'.local');
+ const {version}=JSON.parse(await readFile(path.join(root,'package.json'),'utf8'));
+ const instanceId=process.env.FT_NEXT_EXPECTED_INSTANCE||randomBytes(24).toString('hex');
+ let bad=false;try{bad=(await readFile(path.join(local,'health-fail-version'),'utf8'))===version}catch{}
+ const server=http.createServer((req,res)=>{
+  if(req.url==='/__test_stop'){res.end('bye');server.close();if(process.connected)process.disconnect();return}
+  res.setHeader('Content-Type','application/json');
+  res.end(JSON.stringify({app:'Ft_Next',status:bad?'broken':'ok',appVersion:version,instanceId}));
+ });
+ await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(Number(process.env.FT_NEXT_PORT),'127.0.0.1',resolve)});
+ await writeFile(path.join(local,'fixture-instance.json'),JSON.stringify({pid:process.pid,node:process.execPath,version,instanceId}));
+ const closed=new Promise(resolve=>server.once('close',resolve));
+ process.on('message',m=>{if(m?.type==='supervisor-stop'){server.close();if(process.connected)process.disconnect()}});
+ if(bad)setTimeout(()=>{server.close();if(process.connected)process.disconnect()},300);
+ await closed;
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href)
+ runSupervisor().catch(e=>{console.error(e);process.exitCode=1});
+`;
+async function freePort() {
+  const server = createServer();
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('No port');
+  await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  return address.port;
+}
+async function waitHealth(port: number, version: string) {
+  for (let i = 0; i < 100; i++) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/api/health`, {signal: AbortSignal.timeout(300)});
+      const data = await response.json() as any;
+      if (data.status === 'ok' && data.appVersion === version) return data;
+    } catch {}
+    await delay(100);
+  }
+  throw new Error(`Fixture health timeout ${version}`);
+}
+async function stopFixture(port: number) {
+  try { await fetch(`http://127.0.0.1:${port}/__test_stop`, {signal: AbortSignal.timeout(1000)}); } catch {}
+}
+async function realFixture() {
+  const f = await fixture();
+  for (const root of [f.root, f.next]) {
+    await file(root, 'scripts/supervisor.mjs', fixtureSupervisor);
+    // Bootstrap's post-recovery imports are test modules, not production hooks.
+    await file(root, 'scripts/update-core.mjs',
+      'export async function inspectInstallation(){return {}};export async function recoverPendingUpdate(){return null}');
+    const node = path.join(root, platform === 'win32-x64' ? 'runtime/node.exe' : 'runtime/bin/node');
+    await copyFile(process.execPath, node); await chmod(node, 0o755);
+  }
+  await copyFile(new URL('../bootstrap.mjs', import.meta.url), path.join(f.root, 'bootstrap.mjs'));
+  await rm(f.archivePath);
+  await createUpdateBundle({sourceRoot: f.next, destination: f.archivePath, version: '0.2.0', platform});
+  await stageUpdateJob({installRoot: f.root, jobId: f.jobId});
+  return f;
+}
+async function handoffParent(f: {root: string; directory: string; jobId: string}, handoff: {node: string; helper: string},
+  env: NodeJS.ProcessEnv, {delayExitMs = 0, timeoutMs}: {delayExitMs?: number; timeoutMs?: number} = {}) {
+  let entry = handoff.helper;
+  if (timeoutMs !== undefined) {
+    entry = path.join(f.directory, 'bounded-helper-entry.mjs');
+    await writeFile(entry, `
+import {runUpdateHelper} from ${JSON.stringify(pathToFileURL(handoff.helper).href)};
+await runUpdateHelper(process.argv[2],process.argv[3],{parentExitTimeoutMs:${timeoutMs}});`);
+  }
+  const bridge = path.join(f.directory, 'handoff-parent.mjs');
+  await writeFile(bridge, `
+import {spawn} from 'node:child_process';
+import {openSync,closeSync} from 'node:fs';
+const log=openSync(${JSON.stringify(path.join(f.root, '.local/helper-fixture.log'))},'a');
+const child=spawn(${JSON.stringify(handoff.node)},[${JSON.stringify(entry)},${JSON.stringify(f.root)},${JSON.stringify(f.jobId)}],
+ {cwd:${JSON.stringify(f.root)},env:process.env,stdio:['ignore',log,log,'ipc']});
+closeSync(log);
+child.on('error',e=>{console.error(e);process.exit(1)});
+child.on('message',m=>{if(m?.type==='helper-ready')process.send({type:'helper-ready',node:${JSON.stringify(handoff.node)},helper:${JSON.stringify(handoff.helper)}})});
+process.on('message',m=>{
+ if(m?.type==='begin'){
+  child.send({type:'helper-apply',supervisorPid:process.pid});
+  child.disconnect();child.unref();
+  process.send({type:'helper-disconnected'});
+  setTimeout(()=>process.exit(0),${delayExitMs});
+ }
+});`);
+  // The real parent owns the active runtime executable, exactly like production.
+  const parent = spawn(path.join(f.root, platform === 'win32-x64' ? 'runtime/node.exe' : 'runtime/bin/node'),
+    [bridge], {cwd: f.root, env, stdio: ['ignore', 'pipe', 'pipe', 'ipc']});
+  let errors = ''; parent.stderr!.on('data', data => { errors += data; }); parent.stdout!.resume();
+  const closed = new Promise<number | null>((resolve, reject) => { parent.once('exit', resolve); parent.once('error', reject); });
+  const ready = await new Promise<any>((resolve, reject) => {
+    parent.once('message', message => resolve(message)); parent.once('error', reject);
+    parent.once('exit', code => reject(new Error(`Handoff parent exited ${code}: ${errors}`)));
+  });
+  assert.equal(ready.type, 'helper-ready');
+  return {parent, ready, closed, errors: () => errors, begin: () => new Promise<void>((resolve, reject) => {
+    parent.once('message', message => (message as any)?.type === 'helper-disconnected' ? resolve() : reject(new Error('Bad disconnect')));
+    parent.send!({type: 'begin'}, error => { if (error) reject(error); });
+  })};
+}
+test('real helper waits beyond 200ms for runtime-owning parent exit, then updates and preserves data', {timeout: 120_000}, async () => {
+  const f = await realFixture(), port = await freePort();
+  const env = {...process.env, FT_NEXT_PORT: String(port)};
+  let old: ReturnType<typeof spawn> | undefined, helper: ReturnType<typeof spawn> | undefined;
+  try {
+    const oldNode = path.join(f.root, platform === 'win32-x64' ? 'runtime/node.exe' : 'runtime/bin/node');
+    old = spawn(oldNode, [path.join(f.root, 'scripts/supervisor.mjs')], {cwd: f.root, env, stdio: ['ignore', 'pipe', 'pipe', 'ipc']});
+    const oldClosed = new Promise(resolve => old!.once('exit', resolve));
+    const initial = await waitHealth(port, '0.1.0');
+    const handoff = await prepareUpdateHandoff(f.root, f.jobId);
+    const bridge = await handoffParent(f, handoff, env, {delayExitMs: 700});
+    helper = bridge.parent;
+    assert.equal(bridge.ready.node, updatePaths(f.root, f.jobId).rescueNode);
+    assert.ok(handoff.helper.startsWith(path.join(f.root, '.local', 'updates')));
+    old.send!({type: 'supervisor-stop'}); await oldClosed;
+    await bridge.begin();
+    await delay(300);
+    assert.equal(helper.exitCode, null, 'parent still owns active runtime after IPC disconnect');
+    await assert.rejects(lstat(updatePaths(f.root, f.jobId).backupRoot), {code: 'ENOENT'});
+    assert.equal(JSON.parse(await readFile(path.join(f.root, 'package.json'), 'utf8')).version, '0.1.0');
+    assert.equal((await readUpdateJob(f.root, f.jobId)).phase, 'draining');
+    assert.equal(await bridge.closed, 0, bridge.errors());
+    const latest = await waitHealth(port, '0.2.0');
+    for (let i = 0; i < 100 && (await readUpdateJob(f.root, f.jobId)).phase !== 'committed'; i++) await delay(25);
+    assert.notEqual(latest.instanceId, initial.instanceId);
+    assert.match(latest.instanceId, /^[a-f0-9]{48}$/);
+    assert.equal((await readUpdateJob(f.root, f.jobId)).phase, 'committed');
+    const instance = JSON.parse(await readFile(path.join(f.root, '.local/fixture-instance.json'), 'utf8'));
+    assert.equal(path.resolve(instance.node).toLowerCase(), path.resolve(oldNode).toLowerCase());
+    // Stable bootstrap is a real file in this fixture, unlike the unit fixtures.
+    assert.equal(await readFile(path.join(f.root, '.local/db.json'), 'utf8'), '{"password":"secret"}');
+    assert.equal(await readFile(path.join(f.root, '.local/browser-profile/persistent'), 'utf8'), 'cookies');
+  } finally {
+    await stopFixture(port); old?.kill(); helper?.kill();
+    await delay(200);
+    await rm(f.directory, {recursive: true, force: true});
+  }
+});
+test('real bad-health target exits, helper rolls runtime back and restarts old version', {timeout: 120_000}, async () => {
+  const f = await realFixture(), port = await freePort();
+  let helper: ReturnType<typeof spawn> | undefined;
+  try {
+    await file(f.root, '.local/health-fail-version', '0.2.0');
+    const handoff = await prepareUpdateHandoff(f.root, f.jobId);
+    const bridge = await handoffParent(f, handoff, {...process.env, FT_NEXT_PORT: String(port)});
+    helper = bridge.parent;
+    await bridge.begin(); assert.equal(await bridge.closed, 0, bridge.errors());
+    for (let i = 0; i < 100 && (await readUpdateJob(f.root, f.jobId)).phase !== 'rolled-back'; i++) await delay(50);
+    assert.equal((await readUpdateJob(f.root, f.jobId)).phase, 'rolled-back');
+    await waitHealth(port, '0.1.0');
+    assert.equal(await readFile(path.join(f.root, '.local/db.json'), 'utf8'), '{"password":"secret"}');
+  } finally {
+    await stopFixture(port); helper?.kill(); await delay(200);
+    await rm(f.directory, {recursive: true, force: true});
+  }
+});
+test('parent exit timeout preserves recovery and changes no managed file, without killing parent', {timeout: 120_000}, async () => {
+  const f = await realFixture();
+  let parent: ReturnType<typeof spawn> | undefined;
+  try {
+    const handoff = await prepareUpdateHandoff(f.root, f.jobId);
+    const bridge = await handoffParent(f, handoff, process.env, {delayExitMs: 2000, timeoutMs: 100});
+    parent = bridge.parent;
+    await bridge.begin();
+    let job = await readUpdateJob(f.root, f.jobId);
+    for (let i = 0; i < 100 && !job.errorCode; i++) { await delay(20); job = await readUpdateJob(f.root, f.jobId); }
+    assert.equal(job.errorCode, 'SUPERVISOR_EXIT_TIMEOUT');
+    assert.equal(job.phase, 'draining');
+    assert.equal(parent.exitCode, null, 'timeout never kills the runtime-owning parent');
+    await assert.rejects(lstat(updatePaths(f.root, f.jobId).backupRoot), {code: 'ENOENT'});
+    assert.equal(JSON.parse(await readFile(path.join(f.root, 'package.json'), 'utf8')).version, '0.1.0');
+    assert.equal(JSON.parse(await readFile(updatePaths(f.root, f.jobId).recovery, 'utf8')).jobId, f.jobId);
+    assert.equal(await bridge.closed, 0, bridge.errors());
+    assert.match(await readFile(path.join(f.root, '.local/helper-fixture.log'), 'utf8'), /SUPERVISOR_EXIT_TIMEOUT/);
+    assert.equal((await recoverPendingUpdate(f.root))?.phase, 'rolled-back');
+    assert.equal(await readFile(path.join(f.root, '.local/db.json'), 'utf8'), '{"password":"secret"}');
+  } finally { parent?.kill(); await rm(f.directory, {recursive: true, force: true}); }
+});
+test('real bootstrap recovers using rescue Node when active runtime is missing', {timeout: 120_000}, async () => {
+  const f = await realFixture(), port = await freePort();
+  let bootstrap: ReturnType<typeof spawn> | undefined;
+  try {
+    const handoff = await prepareUpdateHandoff(f.root, f.jobId), p = updatePaths(f.root, f.jobId);
+    await mkdir(p.backupRoot);
+    const journal = JSON.parse(await readFile(p.journal, 'utf8'));
+    await atomicJSON(p.journal, {...journal, phase: 'switching', moves: [
+      {relativePath: 'runtime', hadOld: true, hasNew: true, oldMoved: false, newMoved: false},
+    ]});
+    await rename(path.join(f.root, 'runtime'), path.join(p.backupRoot, 'runtime'));
+    await assert.rejects(lstat(path.join(f.root, 'runtime')), {code: 'ENOENT'});
+    bootstrap = spawn(handoff.node, [path.join(f.root, 'bootstrap.mjs')], {cwd: f.root,
+      env: {...process.env, FT_NEXT_PORT: String(port)}, stdio: ['ignore', 'pipe', 'pipe']});
+    let errors = ''; bootstrap.stderr!.on('data', data => { errors += data; });
+    const code = await new Promise((resolve, reject) => { bootstrap!.once('exit', resolve); bootstrap!.once('error', reject); });
+    assert.equal(code, 0, errors);
+    await waitHealth(port, '0.1.0');
+    assert.equal((await readUpdateJob(f.root, f.jobId)).phase, 'rolled-back');
+    const instance = JSON.parse(await readFile(path.join(f.root, '.local/fixture-instance.json'), 'utf8'));
+    assert.equal(path.resolve(instance.node).toLowerCase(),
+      path.resolve(f.root, platform === 'win32-x64' ? 'runtime/node.exe' : 'runtime/bin/node').toLowerCase());
+    assert.equal(await readFile(path.join(f.root, '.local/db.json'), 'utf8'), '{"password":"secret"}');
+  } finally {
+    await stopFixture(port); bootstrap?.kill(); await delay(200);
+    await rm(f.directory, {recursive: true, force: true});
+  }
+});
+test('real runSupervisor awaits full handoff when its server exits immediately after quiescent', {timeout: 120_000}, async () => {
+  const f = await realFixture(), port = await freePort();
+  let supervisor: ReturnType<typeof spawn> | undefined;
+  try {
+    const serverScript = path.join(f.directory, 'old-server.mjs');
+    await writeFile(serverScript, `
+import http from 'node:http';
+const server=http.createServer((req,res)=>{
+ res.setHeader('Content-Type','application/json');
+ res.end(JSON.stringify({app:'Ft_Next',status:'ok',appVersion:'0.1.0',instanceId:process.env.FT_NEXT_INSTANCE_ID}));
+});
+server.listen(Number(process.env.FT_NEXT_PORT),'127.0.0.1',()=>{
+ setTimeout(()=>process.send({type:'update-apply',jobId:process.env.FT_NEXT_TEST_JOB_ID}),500);
+});
+process.on('message',m=>{
+ if(m.type==='update-drain')server.close(()=>{
+  process.send({type:'quiescent',jobId:m.jobId},()=>process.exit(0));
+ });
+ if(m.type==='shutdown')server.close(()=>process.exit(0));
+});`);
+    const harness = path.join(f.directory, 'supervisor-harness.mjs');
+    const moduleURL = new URL('../scripts/supervisor.mjs', import.meta.url).href;
+    await writeFile(harness, `
+import {runSupervisor} from ${JSON.stringify(moduleURL)};
+import {spawn} from 'node:child_process';
+await runSupervisor({
+ installRoot:process.argv[2],
+ probePodman:()=>({argsPrefix:[]}),
+ prepareServices:async()=>{},
+ openBrowser:()=>{},
+ spawnServer:({node,installRoot,env})=>spawn(node,[${JSON.stringify(serverScript)}],{
+  cwd:installRoot,env,stdio:['ignore','inherit','inherit','ipc']
+ })
+});`);
+    const activeNode = path.join(f.root, platform === 'win32-x64' ? 'runtime/node.exe' : 'runtime/bin/node');
+    supervisor = spawn(activeNode, [harness, f.root], {cwd: f.root,
+      env: {...process.env, FT_NEXT_PORT: String(port), FT_NEXT_NO_BROWSER: '1', FT_NEXT_TEST_JOB_ID: f.jobId},
+      stdio: ['ignore', 'pipe', 'pipe']});
+    let errors = ''; supervisor.stderr!.on('data', data => { errors += data; });
+    const completed = new Promise<number | null>((resolve, reject) => {
+      supervisor!.once('exit', resolve); supervisor!.once('error', reject);
+    });
+    assert.equal(await completed, 0, errors);
+    await waitHealth(port, '0.2.0');
+    // Health may arrive a few milliseconds before the helper's journal commit.
+    for (let i = 0; i < 100 && (await readUpdateJob(f.root, f.jobId)).phase !== 'committed'; i++) await delay(50);
+    assert.equal((await readUpdateJob(f.root, f.jobId)).phase, 'committed');
+    await assert.rejects(lstat(path.join(f.root, '.local/supervisor.lock')), {code: 'ENOENT'});
+    assert.equal(await readFile(path.join(f.root, '.local/db.json'), 'utf8'), '{"password":"secret"}');
+    assert.equal(errors, '');
+  } finally {
+    await stopFixture(port); supervisor?.kill(); await delay(300);
+    await rm(f.directory, {recursive: true, force: true});
+  }
+});
+test('real failed pool close restarts the old server without switching files or starting services twice', {timeout: 120_000}, async () => {
+  const f = await realFixture(), port = await freePort();
+  let supervisor: ReturnType<typeof spawn> | undefined;
+  try {
+    const serverScript = path.join(f.directory, 'bad-pool-server.mjs');
+    await writeFile(serverScript, `
+import http from 'node:http';
+import {readFile,writeFile} from 'node:fs/promises';
+import path from 'node:path';
+const once=path.join(process.cwd(),'.local','restart-attempted');
+const server=http.createServer((req,res)=>{
+ res.setHeader('Content-Type','application/json');
+ res.end(JSON.stringify({app:'Ft_Next',status:'ok',appVersion:'0.1.0',instanceId:process.env.FT_NEXT_INSTANCE_ID}));
+});
+server.listen(Number(process.env.FT_NEXT_PORT),'127.0.0.1',async()=>{
+ let initial=false;try{await readFile(once)}catch{initial=true;await writeFile(once,'attempted')}
+ if(initial)setTimeout(()=>process.send({type:'update-apply',jobId:process.env.FT_NEXT_TEST_JOB_ID}),500);
+});
+process.on('message',m=>{
+ if(m.type==='update-drain')server.close(()=>{
+  // Simulates a pool.end() that never resolves AFTER all work/listeners drained.
+  new Promise(()=>{});
+  process.send({type:'update-restart-old',jobId:m.jobId});
+ });
+ if(m.type==='shutdown'&&m.reason==='exit')process.exit(0);
+});`);
+    const harness = path.join(f.directory, 'restart-harness.mjs');
+    await writeFile(harness, `
+import {runSupervisor} from ${JSON.stringify(new URL('../scripts/supervisor.mjs', import.meta.url).href)};
+import {spawn} from 'node:child_process';
+import {appendFile} from 'node:fs/promises';
+import path from 'node:path';
+await runSupervisor({
+ installRoot:process.argv[2],probePodman:()=>({argsPrefix:[]}),openBrowser:()=>{},
+ prepareServices:()=>appendFile(path.join(process.argv[2],'.local','service-starts'),'started\\n'),
+ spawnServer:({node,installRoot,env})=>spawn(node,[${JSON.stringify(serverScript)}],{
+  cwd:installRoot,env,stdio:['ignore','inherit','inherit','ipc']
+ })
+});`);
+    const activeNode = path.join(f.root, platform === 'win32-x64' ? 'runtime/node.exe' : 'runtime/bin/node');
+    supervisor = spawn(activeNode, [harness, f.root], {cwd: f.root,
+      env: {...process.env, FT_NEXT_PORT: String(port), FT_NEXT_NO_BROWSER: '1', FT_NEXT_TEST_JOB_ID: f.jobId},
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc']});
+    let errors = ''; supervisor.stderr!.on('data', data => { errors += data; });
+    const completed = new Promise<number | null>((resolve, reject) => {
+      supervisor!.once('exit', resolve); supervisor!.once('error', reject);
+    });
+    const initial = await waitHealth(port, '0.1.0');
+    let latest = initial;
+    for (let i = 0; i < 100 && latest.instanceId === initial.instanceId; i++) {
+      await delay(100); latest = await waitHealth(port, '0.1.0');
+    }
+    assert.notEqual(latest.instanceId, initial.instanceId);
+    assert.equal((await readUpdateJob(f.root, f.jobId)).phase, 'failed');
+    assert.equal((await readUpdateJob(f.root, f.jobId)).errorCode, 'UPDATE_OLD_RESTART_REQUIRED');
+    await assert.rejects(lstat(updatePaths(f.root, f.jobId).backupRoot), {code: 'ENOENT'});
+    assert.equal(JSON.parse(await readFile(path.join(f.root, 'package.json'), 'utf8')).version, '0.1.0');
+    assert.equal(await readFile(path.join(f.root, '.local/service-starts'), 'utf8'), 'started\n');
+    assert.equal(await readFile(path.join(f.root, '.local/db.json'), 'utf8'), '{"password":"secret"}');
+    supervisor.send!({type: 'supervisor-stop'});
+    assert.equal(await completed, 0, errors);
+    assert.equal(errors, '');
+  } finally {
+    if (supervisor?.connected) supervisor.send!({type: 'supervisor-stop'});
+    await delay(300); supervisor?.kill();
+    await rm(f.directory, {recursive: true, force: true});
+  }
+});

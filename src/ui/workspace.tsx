@@ -1,5 +1,6 @@
-import React,{useState,useEffect,useRef} from 'react';
+import React,{useState,useEffect,useLayoutEffect,useRef} from 'react';
 import {api} from './api';
+import {registerUpdateParticipant,trackUpdateAction,updateLocked} from './update-coordination';
 import {SessionIntro,SessionView} from './session';
 import {Lessons} from './lessons';
 import {ExamPrepMap} from './exam-prep';
@@ -16,11 +17,17 @@ export function Workspace({user,onLogout}:{user:{username:string};onLogout:()=>v
  const [data,setData]=useState<any>(null),[page,setPage]=useState('now'),[section,setSection]=useState('Session recommandée'),[error,setError]=useState(''),[busy,setBusy]=useState(false),[selected,setSelected]=useState<string|null>(null),[attemptId,setAttemptId]=useState<string|null>(null),[query,setQuery]=useState(''),[category,setCategory]=useState('Tous'),[notice,setNotice]=useState('');
  const [sessionId,setSessionId]=useState<string|null>(null);
  const [lessonId,setLessonId]=useState<string|null>(null);
+ const updateState=useRef({data,busy});
+ updateState.current={data,busy};
+ useLayoutEffect(()=>registerUpdateParticipant({
+  blocked:()=>{const {data,busy}=updateState.current;return !data||busy||data.attempts.some((a:any)=>a.status==='active'&&(a.mode==='timed_hard'||a.mode==='simulation'))||data.sessions.some((s:any)=>!s.finishedAt);},
+  flush:async()=>{},
+ }),[]);
  const nickname=user.username;const avatar=(nickname.trim()[0]??'?').toUpperCase();
  const openLesson=(id:string)=>{setLessonId(id);setAttemptId(null);setSelected(null);setPage('learn');setSection('Leçons');};
  const load=async()=>{const d=await api('/state');setData(d);setSessionId(current=>current??d.sessions.find((s:any)=>!s.finishedAt)?.id??null);return d;};
  useEffect(()=>{load().catch(e=>setError(e.message));},[]);
- async function action(fn:()=>Promise<void>){if(busy)return;setBusy(true);setError('');try{await fn();await load();}catch(e:any){setError(e.message);}finally{setBusy(false);}}
+ async function action(fn:()=>Promise<void>){if(busy||updateLocked())return;updateState.current.busy=true;setBusy(true);setError('');try{await fn();await load();}catch(e:any){setError(e.message);}finally{updateState.current.busy=false;setBusy(false);}}
  const navigate=(p:string)=>{setPage(p);setAttemptId(null);setSelected(null);setError('');setNotice('');};
  const start=(e:any,mode:Mode)=>action(async()=>{const d=await api('/attempts',{exerciseId:e.id,mode});setAttemptId(d.attempt.id);setSelected(null);if(d.resumed)setNotice('Ta tentative en cours a été reprise.');});
  const open=(id:string)=>{setSelected(id);setAttemptId(null);setError('');};
@@ -37,10 +44,30 @@ export function Workspace({user,onLogout}:{user:{username:string};onLogout:()=>v
 function Editor({attempt:a,exercise:e,serverNow,busy,action,refresh,onBack,onNext,onLesson,inSession=false,flushRef}:any){
  const [code,setCode]=useState(a.code),[save,setSave]=useState('Sauvegardé'),[hint,setHint]=useState<any>(null),[tick,setTick]=useState(Date.now()),[showSolution,setShowSolution]=useState(false);const latest=useRef(code),pending=useRef(Promise.resolve()),timer=useRef<ReturnType<typeof setTimeout>|null>(null);const textarea=useRef<HTMLTextAreaElement>(null);const offset=useRef(serverNow-Date.now());const finished=a.status==='finished',restricted=a.mode==='timed_hard'||a.mode==='simulation';
  useEffect(()=>{const t=setInterval(()=>setTick(Date.now()),1000);return()=>clearInterval(t);},[]);
- async function persist(value:string){setSave('Enregistrement…');pending.current=pending.current.catch(()=>{}).then(()=>api('/attempts/'+a.id+'/draft',{code:value})).then((d:any)=>{if(d.finished)setSave('Tentative terminée');else if(latest.current===value)setSave('Sauvegardé');}).catch((e:any)=>{setSave('Non enregistré : '+e.message);throw e;});await pending.current;}
- const flush=async()=>{if(timer.current)clearTimeout(timer.current);await pending.current.catch(()=>{});if(!finished)await persist(latest.current);};
- useEffect(()=>{const saveOnHide=()=>{if(document.visibilityState==='hidden'&&!finished)fetch('/api/attempts/'+a.id+'/draft',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:latest.current}),keepalive:true}).catch(()=>{});};document.addEventListener('visibilitychange',saveOnHide);return()=>{document.removeEventListener('visibilitychange',saveOnHide);if(timer.current)clearTimeout(timer.current);if(!finished)fetch('/api/attempts/'+a.id+'/draft',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:latest.current}),keepalive:true}).catch(()=>{});};},[a.id,finished]);
- const change=(value:string)=>{setCode(value);latest.current=value;setSave('Modifications…');if(timer.current)clearTimeout(timer.current);timer.current=setTimeout(()=>{persist(value).catch(()=>{});},650);};
+ async function persist(value:string,updateFlush=false){setSave('Enregistrement…');pending.current=pending.current.catch(()=>{}).then(()=>api('/attempts/'+a.id+'/draft',{code:value},{updateFlush})).then((d:any)=>{if(d.finished)setSave('Tentative terminée');else if(latest.current===value)setSave('Sauvegardé');}).catch((e:any)=>{setSave('Non enregistré : '+e.message);throw e;});await pending.current;}
+ const backgroundSaves=useRef(new Set<Promise<unknown>>());
+ const flush=async(updateFlush=false)=>{if(timer.current){clearTimeout(timer.current);timer.current=null;}await pending.current.catch(()=>{});await Promise.allSettled([...backgroundSaves.current]);if(!finished)await persist(latest.current,updateFlush);};
+ const updateEditor=useRef({finished,restricted,flush});
+ updateEditor.current={finished,restricted,flush};
+ useLayoutEffect(()=>registerUpdateParticipant({
+  blocked:()=>!updateEditor.current.finished&&updateEditor.current.restricted,
+  // Two tabs can edit the same attempt. Do not race two different drafts into one row.
+  remoteBlocked:()=>!updateEditor.current.finished,
+  flush:()=>updateEditor.current.flush(true),
+ }),[]);
+ useEffect(()=>{
+  const saveBackground=()=>{
+   if(finished||updateLocked())return;
+   const done=trackUpdateAction();
+   const request=fetch('/api/attempts/'+a.id+'/draft',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:latest.current}),keepalive:true});
+   backgroundSaves.current.add(request);
+   void request.finally(()=>{backgroundSaves.current.delete(request);done();}).catch(()=>{});
+  };
+  const saveOnHide=()=>{if(document.visibilityState==='hidden')saveBackground();};
+  document.addEventListener('visibilitychange',saveOnHide);
+  return()=>{document.removeEventListener('visibilitychange',saveOnHide);if(timer.current)clearTimeout(timer.current);saveBackground();};
+ },[a.id,finished]);
+ const change=(value:string)=>{if(updateLocked())return;setCode(value);latest.current=value;setSave('Modifications…');if(timer.current)clearTimeout(timer.current);timer.current=setTimeout(()=>{persist(value).catch(()=>{});},650);};
  if(flushRef)flushRef.current=flush;
  const elapsed=finished?a.durationSeconds:Math.max(0,Math.floor((tick+offset.current-Date.parse(a.startedAt))/1000)),expired=a.timeTargetSeconds&&elapsed>a.timeTargetSeconds;
  useEffect(()=>{if(a.mode==='timed_hard'&&expired&&!finished&&!busy){flush().then(()=>refresh()).catch(()=>refresh());}},[!!expired,finished]);

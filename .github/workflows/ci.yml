@@ -15,6 +15,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Linux remains responsible for the complete unit and E2E suites.
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -37,3 +38,39 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: npm run test:e2e
+
+  # Windows covers the build and explicit portable unit tests, not Podman VM/runner validation.
+  # Review this allowlist when adding tests; Linux still runs every tests/*.test.ts file.
+  test-windows:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.23.5
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Run portable unit tests (no database or Podman)
+        run: >-
+          node --import tsx --test
+          tests/catalog.test.ts
+          tests/engine.test.ts
+          tests/sessions.test.ts
+          tests/exercise-access.test.ts
+          tests/exam-prep-map.test.ts
+          tests/updates.test.ts
+          tests/ui-api.test.ts
+          tests/backup-rename.test.ts
+          tests/windows-packaging.test.ts
+          tests/update-bundle.test.ts
+          tests/update-transaction.test.ts
+          tests/update-supervisor.test.ts
+          tests/podman-target.test.ts
+          tests/managed-install.test.ts
+          tests/update-api.test.ts
+          tests/update-network.test.ts
+          tests/update-ui.test.ts
+          tests/release-packaging.test.ts
+          tests/release-workflow.test.ts

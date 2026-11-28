@@ -1,56 +1,60 @@
 # Ft_Next — édition amis
 
-Cette version de Ft_Next est préparée pour **Kali Linux, Arch Linux et Windows 10/11** et ne contient aucun profil préchargé.
+Ft_Next est une application locale d'entraînement C, sans profil préchargé.
 
-## Linux portable (Fedora, x64)
+## Distribution Linux et Windows x64
 
-La release Linux x64 inclut un runtime Node LTS et se lance avec `./launch.sh` :
-aucun `sudo`, gestionnaire de paquets, GTK, Python, npm ou Node système n'est
-requis. **Podman doit déjà être installé et opérationnel localement** ; aucun
-moteur ni paquet système n'est installé automatiquement. La première
-préparation des services peut nécessiter Internet, mais l'application ne dépend
-pas de l'API GitHub. Voir [le guide portable Linux](docs/PORTABLE-LINUX.md)
-pour les prérequis rootless, les données locales et les mises à jour manuelles.
+**Chantier en cours :** les mécanismes de packaging, d'installation et de mise à
+jour intégrée sont présents dans le code ; leur validation finale et la
+publication restent à effectuer. Ce guide décrit le contrat de la nouvelle
+distribution, pas une release déjà publiée. Voir [l'état du projet](PROJECT_STATUS.md).
 
-## Installation sur Kali Linux
+| Système | Portable | Installation utilisateur neuve |
+| --- | --- | --- |
+| Linux x64 | `Ft_Next-vVERSION-linux-x64.tar.gz` → `./launch.sh` | `Ft_Next-vVERSION-linux-x64-install.run` |
+| Windows 10/11 x64 | `Ft_Next-vVERSION-win32-x64.zip` → `launch.cmd` | `Ft_Next-vVERSION-win32-x64-setup.exe` |
 
-1. Décompresse `Ft_Next.zip`.
-2. Ouvre un terminal dans le dossier `Ft_Next`.
-3. Lance :
+`VERSION` désigne la version stable exacte. Les archives proposent également
+`install.sh` et `Install-Ft_Next.ps1` / `Install-Ft_Next.cmd`. Les chemins par défaut
+restent `~/.local/share/next-friends` et `%LOCALAPPDATA%\NextFriends`.
+**L'installateur Windows est non signé** : aucun certificat n'est fourni et
+Windows / SmartScreen peut afficher un avertissement ou appliquer un blocage.
 
-```bash
-chmod +x INSTALL_KALI.sh
-./INSTALL_KALI.sh
-```
+Le runtime **Node.js 22.23.5** et l'application React/Express préconstruite sont
+embarqués : aucun Node/npm système ni build n'est requis sur le poste utilisateur.
+L'application s'ouvre dans le navigateur et écoute sur `127.0.0.1`.
+**Podman reste un prérequis à préparer séparément** : moteur Linux local/rootless,
+ou machine Podman locale avec WSL2 opérationnel sous Windows. Les nouveaux
+installateurs ne téléchargent pas de paquets système, ne demandent pas de `sudo`
+et ne créent pas silencieusement de machine Podman. Leur payload fonctionne hors
+ligne ; le premier démarrage des services peut nécessiter Internet pour les images.
 
-L'installateur utilise `apt`, prépare Podman, PostgreSQL, GTK/WebKit et installe Ft_Next dans ton menu d'applications.
+Les installateurs refusent toute cible existante, active ou située dans un
+checkout Git. **Ne supprime et ne déplace pas une ancienne installation pour
+contourner ce refus.** Les installations historiques/source ne sont pas adoptées
+automatiquement : leur transition nécessite sauvegardes et migration contrôlée
+au même chemin, non couverte actuellement.
 
-## Installation sur Arch Linux
+Voir [Installation et transition](docs/INSTALLATION.md) et
+[Portable Linux](docs/PORTABLE-LINUX.md). Les anciens scripts `INSTALL_KALI.sh`,
+`INSTALL_ARCH.sh` et `INSTALL_WINDOWS.bat` concernent le parcours historique
+depuis les sources, avec modifications système ; ils ne sont pas les nouveaux
+installateurs de release.
 
-1. Décompresse `Ft_Next.zip`.
-2. Ouvre un terminal dans le dossier `Ft_Next`.
-3. Lance :
+## Mises à jour intégrées
 
-```bash
-chmod +x INSTALL_ARCH.sh
-./INSTALL_ARCH.sh
-```
+Les nouveaux modes portable et installé utilisent le même superviseur. Une
+version stable de [`Eldayia/ft_next`](https://github.com/Eldayia/ft_next/releases)
+peut être proposée, jamais appliquée sans consentement : téléchargement et
+vérification, sauvegarde des brouillons dans les onglets, puis remplacement et
+redémarrage contrôlés. Une activité incompatible (notamment Hard ou simulation)
+ou un onglet non prêt bloque l'opération.
 
-L'installateur utilise `pacman`, vérifie Podman rootless, prépare PostgreSQL et installe Ft_Next dans ton menu d'applications. Il effectue une mise à niveau complète du système avec `pacman -Syu` afin d'éviter une mise à niveau partielle non prise en charge par Arch.
-
-Si l'installation signale l'absence de plages `subuid`/`subgid`, suis la commande affichée, reconnecte ta session puis relance le script. Avec un noyau `linux-hardened`, il peut aussi être nécessaire d'activer `kernel.unprivileged_userns_clone=1` pour Podman rootless.
-
-Pour exécuter les tests E2E de développement sur Arch, installe aussi `chromium` avec `sudo pacman -S chromium`. Ce navigateur n'est pas nécessaire pour utiliser l'application, qui s'appuie sur WebKitGTK.
-
-## Installation sur Windows 10/11
-
-1. Décompresse `Ft_Next.zip`.
-2. Si WSL2 n'est pas encore installé, ouvre PowerShell **en administrateur**, lance `wsl --install --no-distribution` puis redémarre.
-3. Double-clique sur `INSTALL_WINDOWS.bat`.
-
-L'installateur utilise `winget` pour installer Node.js LTS et Podman, crée la machine Podman (WSL2), installe Ft_Next dans `%LOCALAPPDATA%\NextFriends` (chemin technique conservé pour compatibilité) et ajoute un raccourci **Ft_Next** au menu Démarrer et au Bureau.
-
-Ft_Next s'ouvre dans une fenêtre d'application Edge (ou Chrome). Fermer la fenêtre arrête le serveur. Pour tout arrêter, y compris PostgreSQL : `powershell -ExecutionPolicy Bypass -File "%LOCALAPPDATA%\NextFriends\scripts\stop-next.ps1"`.
+`FT_NEXT_UPDATE_CHECK=0` désactive le réseau de mise à jour ; une panne GitHub
+n'empêche pas l'utilisation locale. Conserve **le même chemin racine**, `.local/`
+et les volumes Podman. Le retour arrière protège le code, **pas la base de
+données**. Les limites et les validations en attente sont détaillées dans
+[Releases et mises à jour](docs/RELEASES.md).
 
 ## Connexion
 
@@ -84,4 +88,6 @@ Dans **Compte et réglages**, **Exporter ma progression** enregistre tout ton pa
 
 Cette édition ne prétend pas reproduire officiellement une banque privée ou garantie de sujets d'examen.
 
-Si le système demande un mot de passe pendant l'installation, c'est uniquement le mot de passe `sudo` de la machine pour installer les paquets système.
+Les nouvelles distributions ne demandent pas de mot de passe système pour
+installer Ft_Next. La préparation séparée de Podman / WSL2 peut relever des
+droits et politiques de l'administrateur.

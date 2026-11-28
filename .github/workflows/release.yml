@@ -1,4 +1,4 @@
-name: Linux portable release
+name: Portable and installable release
 
 on:
   push:
@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publier un brouillon pour le tag existant référencé (sinon tests/package uniquement)'
+        description: 'Publier la release du tag existant sélectionné (sinon validation et artefacts uniquement)'
         required: true
         type: boolean
         default: false
@@ -19,18 +19,29 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  verify-and-package:
-    if: github.event_name != 'workflow_dispatch' || !inputs.publish || startsWith(github.ref, 'refs/tags/v')
+  package-linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      RELEASE_COMMIT: ${{ github.sha }}
+      PUBLISH_REQUESTED: ${{ github.event_name == 'push' || inputs.publish }}
+      OUTPUT_DIR: release-linux
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        # The service fingerprint must see identical bytes on both platforms.
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
         with:
           fetch-depth: 0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.23.5
           cache: npm
+      - name: Validate ref, checkout, remote tag and package version
+        id: identity
+        run: node scripts/assemble-release.mjs guard
       - run: npm ci
       - name: Install Podman and Chromium system dependencies (CI only)
         run: |
@@ -41,29 +52,149 @@ jobs:
         run: |
           podman info
           npx tsx scripts/services.ts
+      - run: npm run build
+      # Linux always owns the complete unit and E2E suites, including new tests.
       - run: npm test
       - run: npm run test:e2e
-      - name: Validate existing tag and package version
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          VERSION=$(node -p "require('./package.json').version")
-          test "$(git describe --tags --exact-match HEAD)" = "v${VERSION}"
-          git ls-remote --exit-code --tags origin "refs/tags/${GITHUB_REF_NAME}"
-      - name: Package portable Linux archive
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Package Linux portable archive and update bundle (also on branch dispatch)
         run: node scripts/package-linux.mjs
+      - name: Build self-extracting offline Linux installer
+        run: node scripts/assemble-release.mjs installer --metadata-dir "$OUTPUT_DIR"
+      - name: Smoke native embedded runtime and offline installation (no project services)
+        run: node scripts/smoke-release.mjs --metadata-dir "$OUTPUT_DIR"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: startsWith(github.ref, 'refs/tags/v')
         with:
-          name: linux-portable-release
-          path: release/*
+          name: linux-release-validated
+          path: |
+            ${{ env.OUTPUT_DIR }}/linux-x64-metadata.json
+            ${{ env.OUTPUT_DIR }}/Ft_Next-v${{ steps.identity.outputs.version }}-linux-x64.tar.gz
+            ${{ env.OUTPUT_DIR }}/Ft_Next-v${{ steps.identity.outputs.version }}-linux-x64.update.gz
+            ${{ env.OUTPUT_DIR }}/Ft_Next-v${{ steps.identity.outputs.version }}-linux-x64-install.run
+          if-no-files-found: error
+
+  package-windows:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    env:
+      RELEASE_COMMIT: ${{ github.sha }}
+      PUBLISH_REQUESTED: ${{ github.event_name == 'push' || inputs.publish }}
+      OUTPUT_DIR: release-windows
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.23.5
+          cache: npm
+      - name: Validate ref, checkout, remote tag and package version
+        id: identity
+        run: node scripts/assemble-release.mjs guard
+      - run: npm ci
+      - run: npm run build
+      # Explicit cross-platform tests; no claim of a working Podman VM/WSL runner.
+      # Review alongside ci.yml when adding tests; Linux runs the full suite above.
+      - name: Run portable unit tests (no database or Podman)
+        run: >-
+          node --import tsx --test
+          tests/catalog.test.ts
+          tests/engine.test.ts
+          tests/sessions.test.ts
+          tests/exercise-access.test.ts
+          tests/exam-prep-map.test.ts
+          tests/updates.test.ts
+          tests/ui-api.test.ts
+          tests/backup-rename.test.ts
+          tests/windows-packaging.test.ts
+          tests/update-bundle.test.ts
+          tests/update-transaction.test.ts
+          tests/update-supervisor.test.ts
+          tests/podman-target.test.ts
+          tests/managed-install.test.ts
+          tests/update-api.test.ts
+          tests/update-network.test.ts
+          tests/update-ui.test.ts
+          tests/release-packaging.test.ts
+          tests/release-workflow.test.ts
+      - name: Package native Windows portable archive and update bundle
+        run: node scripts/package-windows.mjs
+      - name: Locate preinstalled Inno Setup (fail if unavailable; no remote bootstrap)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $compiler = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          $iscc = if ($compiler) { $compiler.Source } else { 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' }
+          if (-not (Test-Path -LiteralPath $iscc -PathType Leaf)) { throw 'Preinstalled Inno Setup compiler not found' }
+          "ISCC_PATH=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Build offline Windows setup.exe
+        run: node scripts/assemble-release.mjs installer --metadata-dir "$env:OUTPUT_DIR"
+      - name: Smoke native embedded runtime and silent offline installation (not Podman VM/runner)
+        run: node scripts/smoke-release.mjs --metadata-dir "$env:OUTPUT_DIR"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-release-validated
+          path: |
+            ${{ env.OUTPUT_DIR }}/win32-x64-metadata.json
+            ${{ env.OUTPUT_DIR }}/Ft_Next-v${{ steps.identity.outputs.version }}-win32-x64.zip
+            ${{ env.OUTPUT_DIR }}/Ft_Next-v${{ steps.identity.outputs.version }}-win32-x64.update.gz
+            ${{ env.OUTPUT_DIR }}/Ft_Next-v${{ steps.identity.outputs.version }}-win32-x64-setup.exe
+          if-no-files-found: error
+
+  assemble:
+    needs: [package-linux, package-windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RELEASE_COMMIT: ${{ github.sha }}
+      PUBLISH_REQUESTED: ${{ github.event_name == 'push' || inputs.publish }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.23.5
+      - name: Revalidate release identity
+        id: identity
+        run: node scripts/assemble-release.mjs guard
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: linux-release-validated
+          path: release-input/linux
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windows-release-validated
+          path: release-input/windows
+      - name: Rehash both platforms and assemble exact manifest and checksums in new directory
+        run: >-
+          node scripts/assemble-release.mjs assemble
+          --metadata-dir release-input/linux
+          --metadata-dir release-input/windows
+          --output-dir release-final
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: complete-release-validated
+          path: |
+            release-final/Ft_Next-v${{ steps.identity.outputs.version }}-linux-x64.tar.gz
+            release-final/Ft_Next-v${{ steps.identity.outputs.version }}-linux-x64.update.gz
+            release-final/Ft_Next-v${{ steps.identity.outputs.version }}-linux-x64-install.run
+            release-final/Ft_Next-v${{ steps.identity.outputs.version }}-win32-x64.zip
+            release-final/Ft_Next-v${{ steps.identity.outputs.version }}-win32-x64.update.gz
+            release-final/Ft_Next-v${{ steps.identity.outputs.version }}-win32-x64-setup.exe
+            release-final/update-manifest.json
+            release-final/SHA256SUMS
           if-no-files-found: error
 
   publish:
-    needs: verify-and-package
-    if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish)
+    needs: [package-linux, package-windows, assemble]
+    # A publish=true branch dispatch fails the guards, rather than skipping validation.
+    if: startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || inputs.publish)
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
@@ -73,33 +204,13 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.23.5
-      - name: Verify tag exists and matches package version
-        run: |
-          git ls-remote --exit-code --tags origin "refs/tags/${GITHUB_REF_NAME}"
-          VERSION=$(node -p "require('./package.json').version")
-          test "$(git describe --tags --exact-match HEAD)" = "v${VERSION}"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: linux-portable-release
-          path: release
-      - name: Verify release asset checksums
-        run: (cd release && sha256sum --check SHA256SUMS)
-      - name: Create or safely resume draft, then publish
+          name: complete-release-validated
+          path: release-final
+      - name: Verify exact assets, safely resume matching draft, read back uploads, then publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          VERSION=$(node -p "require('./package.json').version")
-          TITLE="Ft_Next v${VERSION}"
-          if gh release view "$GITHUB_REF_NAME" --json isDraft,tagName,name > /tmp/ft-next-release.json; then
-            jq -e --arg tag "$GITHUB_REF_NAME" --arg title "$TITLE" \
-              '.isDraft == true and .tagName == $tag and .name == $title' \
-              /tmp/ft-next-release.json >/dev/null || {
-                echo "Refus de modifier une release publiée ou une draft d’un autre tag/version." >&2
-                exit 1
-              }
-          else
-            gh release create "$GITHUB_REF_NAME" --draft --title "$TITLE" --notes "Archive Linux x64 portable. Voir la documentation de la release."
-          fi
-          # --clobber is permitted only after confirming this is our matching draft.
-          gh release upload "$GITHUB_REF_NAME" release/* --clobber
-          gh release edit "$GITHUB_REF_NAME" --draft=false
+          RELEASE_COMMIT: ${{ github.sha }}
+          PUBLISH_REQUESTED: 'true'
+        run: node scripts/assemble-release.mjs publish --release-dir release-final

@@ -17,7 +17,48 @@
 - Examen blanc : 5 niveaux, un exercice tiré au hasard par niveau, 3 h, points progressifs, résultats masqués puis post-mortem.
 - Export / import local de la progression depuis Compte et réglages.
 - Progression : maîtrise, rétention, transfert, robustesse et historique.
-- Application installée dans le menu des applications (com.ft_next.training.desktop).
+- Intégration historique au menu des applications (`com.ft_next.training.desktop`).
+
+## Distribution et mises à jour — implémentation en cours
+
+Le code du chantier comporte désormais :
+
+- Packaging natif Linux x64 / Windows x64, runtime embarqué Node.js 22.23.5,
+  application React/Express et dépendances de production ; pas de npm/build
+  sur le poste utilisateur.
+- Archives portables avec `launch.sh` / `launch.cmd`, installation utilisateur
+  neuve hors ligne et raccourcis ; payload Linux auto-extractible, setup Windows
+  Inno Setup **non signé** (aucun certificat fourni).
+- Même bootstrap/superviseur pour les modes `portable` et `installed`,
+  marqueur `.local/installation.json` de schéma 1 et protocole de mise à jour 1.
+- Vérification de la dernière release stable `Eldayia/ft_next`, consentement
+  explicite, préparation vérifiée, coordination des brouillons et des onglets,
+  refus pendant activité incompatible, redémarrage et reconnexion de l'interface.
+- Bundles de mise à jour bornés `ftnext-gzip-v1`, manifeste et SHA-256,
+  helper hors payload, journal, sauvegarde du code et récupération/rollback.
+  Ce mécanisme n'est ni une signature des releases ni une sauvegarde PostgreSQL.
+- Workflows prévus pour tests complets/E2E sous Linux, build/tests purs et
+  packaging/smoke natifs sous Windows ; assemblage des deux plateformes avant
+  publication du brouillon. `contents: write` est limité au job de publication.
+
+**Ces éléments ne constituent pas des validations acquises.** À confirmer par la
+validation finale : alignement des noms d'assets et des interfaces entre lots,
+tests de mise à jour et de récupération, exécution des workflows GitHub, essai
+sur Linux cible et essai Windows réel avec WSL2 / Podman / runner C. Le smoke
+Windows de packaging ne prouve pas le fonctionnement complet de la VM Podman.
+L'exécution de nouveaux tests présents dans le dépôt doit être vérifiée dans
+les commandes/sélections CI finales, pas déduite de leur seule présence.
+
+Podman reste à préparer séparément (Linux local/rootless ; Windows VM locale
+WSL2). Les installateurs refusent les cibles existantes/actives/Git et n'adoptent
+pas les anciennes installations source. Leur migration contrôlée **au même
+chemin**, avec sauvegardes, reste hors couverture. `.local/`, le volume
+`next-friends-postgres`, le conteneur `next-friends-db` et l'étiquette propriétaire
+liée à la racine doivent être conservés.
+
+Aucune nouvelle release, création de tag ou opération de push n'a été effectuée
+dans ce chantier ; ces opérations demandent une autorisation explicite.
+Voir [Installation](docs/INSTALLATION.md) et [Releases et mises à jour](docs/RELEASES.md).
 
 ## Contenu actuel
 
@@ -31,6 +72,9 @@ Leçons (21) : fondamentaux, nombres/putnbr, pointeurs, strings, argc/argv, pars
 
 ## Vérification
 
+Commandes de vérification du projet (cette liste n'est pas un compte rendu
+d'exécution du chantier de release) :
+
 - `npm test` : tests unitaires du moteur, runner, sessions et auth.
 - `npm run test:e2e` : boucle principale, leçons, préparation C (axe → exercice → fiche), simulation, bilan/révision et persistance du profil.
 - `npm run build` : TypeScript + bundle Vite.
@@ -42,6 +86,8 @@ Leçons (21) : fondamentaux, nombres/putnbr, pointeurs, strings, argc/argv, pars
 - Le moteur adaptatif est volontairement transparent et simple ; pas de ML opaque.
 - La projection d'examen reste une estimation prudente, jamais une prédiction de note.
 - Pas d'application mobile, OAuth 42, cloud sync, gamification ou LLM central pour l'instant.
+- Terminer les validations de distribution et de mise à jour décrites dans
+  `docs/RELEASES.md`, puis préparer une publication explicitement autorisée.
 
 ## Architecture retenue
 
