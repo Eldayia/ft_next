@@ -53,9 +53,9 @@ async function refuseCheckout(directory) {
 }
 
 export function defaultInstallTarget(platform, env = process.env, home = os.homedir()) {
-  if (platform === 'linux-x64') return path.join(home, '.local', 'share', 'next-friends');
+  if (platform === 'linux-x64') return path.join(home, '.local', 'share', 'ft_next');
   if (platform === 'win32-x64' && env.LOCALAPPDATA)
-    return path.join(env.LOCALAPPDATA, 'NextFriends');
+    return path.join(env.LOCALAPPDATA, 'Ft_Next');
   throw new Error('Plateforme non prise en charge ou LOCALAPPDATA absent.');
 }
 

@@ -23,15 +23,14 @@ writeFileSync(envFile,`POSTGRES_USER=next\nPOSTGRES_DB=next\nPOSTGRES_PASSWORD=$
 
 function run(args:string[]){return execFileSync('podman',podmanArgs(args),{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();}
 
-// These resource names and PostgreSQL credentials are persistent data
-// identifiers. Keep them stable across the Ft_Next brand change.
-const dbName='next-friends-db';
-const dbVolume='next-friends-postgres';
+// Noms de ressources et identifiants PostgreSQL : identifiants persistants depuis la release suivant 0.1.1 ; ne plus les renommer sans migration.
+const dbName='ft-next-db';
+const dbVolume='ft-next-postgres';
 let exists=false;
 try{run(['container','exists',dbName]);exists=true;}catch{}
 
 if(exists){
-  const owner=run(['inspect','--format','{{index .Config.Labels "app.next.friends"}}',dbName]);
+  const owner=run(['inspect','--format','{{index .Config.Labels "app.ft_next"}}',dbName]);
   // A legacy symlink may still be used by launchers after the directory is
   // renamed. Resolve only existing paths; aliases to this exact installation
   // are the same owner and must not trigger container recreation.
@@ -58,12 +57,12 @@ if(exists){
     // container, never its named volume; the exact path + shared secret above
     // are required as proof before doing so.
     run(['rm','-f',dbName]);
-    run(['run','-d','--name',dbName,'--label',`app.next.friends=${root}`,'--env-file',envFile,'-p','127.0.0.1:54330:5432','-v',`${dbVolume}:/var/lib/postgresql/data`,'docker.io/library/postgres:17-alpine']);
+    run(['run','-d','--name',dbName,'--label',`app.ft_next=${root}`,'--env-file',envFile,'-p','127.0.0.1:54330:5432','-v',`${dbVolume}:/var/lib/postgresql/data`,'docker.io/library/postgres:17-alpine']);
   }else{
     run(['start',dbName]);
   }
 }else{
-  run(['run','-d','--name',dbName,'--label',`app.next.friends=${root}`,'--env-file',envFile,'-p','127.0.0.1:54330:5432','-v',`${dbVolume}:/var/lib/postgresql/data`,'docker.io/library/postgres:17-alpine']);
+  run(['run','-d','--name',dbName,'--label',`app.ft_next=${root}`,'--env-file',envFile,'-p','127.0.0.1:54330:5432','-v',`${dbVolume}:/var/lib/postgresql/data`,'docker.io/library/postgres:17-alpine']);
 }
 
 for(let i=0;i<60;i++){
@@ -73,9 +72,8 @@ for(let i=0;i<60;i++){
 
 const imageFile=path.join(local,'runner-image');
 const containerfile=path.join(root,'scripts','Containerfile.runner');
-// runner.ts reads this image reference from .local/runner-image; keep the
-// technical image tag stable to preserve existing installations.
-const imageTag='localhost/next-friends-runner:1';
+// runner.ts lit cette référence dans .local/runner-image ; tag d'image : identifiants persistants depuis la release suivant 0.1.1 ; ne plus les renommer sans migration.
+const imageTag='localhost/ft-next-runner:1';
 function imageExists(){try{run(['image','exists',imageTag]);return true;}catch{return false;}}
 const rebuild=!existsSync(imageFile)||statSync(imageFile).mtimeMs<statSync(containerfile).mtimeMs||!imageExists();
 if(rebuild){

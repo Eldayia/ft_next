@@ -7,9 +7,8 @@ if [[ "${EUID}" -eq 0 ]]; then
 fi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# Keep the legacy technical install path for safe in-place upgrades. User-facing
-# application identity is Ft_Next; moving this path is a separate migration.
-TARGET="$HOME/.local/share/next-friends"
+# Chemin d'installation : identifiants persistants depuis la release suivant 0.1.1 ; ne plus les renommer sans migration.
+TARGET="$HOME/.local/share/ft_next"
 APPDIR="$HOME/.local/share/applications"
 ICONDIR="$HOME/.local/share/icons/hicolor/scalable/apps"
 
@@ -93,8 +92,8 @@ npm run build
 chmod +x scripts/launch-next.sh scripts/stop-next.sh scripts/next-app.py
 
 echo "Préparation de PostgreSQL et du runner C…"
-if podman container exists next-friends-db 2>/dev/null; then
-  EXISTING_OWNER="$(podman inspect --format '{{index .Config.Labels "app.next.friends"}}' next-friends-db)"
+if podman container exists ft-next-db 2>/dev/null; then
+  EXISTING_OWNER="$(podman inspect --format '{{index .Config.Labels "app.ft_next"}}' ft-next-db)"
   if [[ "$EXISTING_OWNER" == "$ROOT" && "$ROOT" != "$TARGET" ]]; then
     FT_NEXT_MIGRATE_OWNER_FROM="$ROOT" npx tsx scripts/services.ts
   else
@@ -103,7 +102,7 @@ if podman container exists next-friends-db 2>/dev/null; then
 else
   npx tsx scripts/services.ts
 fi
-podman stop next-friends-db >/dev/null 2>&1 || true
+podman stop ft-next-db >/dev/null 2>&1 || true
 
 cp public/ft_next.svg "$ICONDIR/com.ft_next.training.svg"
 

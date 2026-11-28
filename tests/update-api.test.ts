@@ -307,7 +307,7 @@ test('installation policy requires a managed non-checkout, known platform/state/
   assert.equal((await installationSupport(root, core, true)).reason, 'SOURCE_CHECKOUT');
 });
 test('shared Podman connection prefix is explicit on Windows and preserves persistent identifiers', () => {
-  const args = ['exec', 'next-friends-db', 'pg_isready'];
+  const args = ['exec', 'ft-next-db', 'pg_isready'];
   const env = {FT_NEXT_PODMAN_CONNECTION: 'podman-machine-default'};
   assert.deepEqual(podmanArgs(args, env, 'win32'), ['--connection', 'podman-machine-default', ...args]);
   assert.throws(() => podmanArgs(args, {}, 'win32'), /PODMAN_VALIDATED_CONNECTION_REQUIRED/);

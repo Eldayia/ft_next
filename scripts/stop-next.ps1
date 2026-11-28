@@ -9,7 +9,7 @@ if (Test-Path $PidFile) {
   Remove-Item -Force $PidFile
 }
 
-& podman container exists next-friends-db 2>$null
-if ($LASTEXITCODE -eq 0) { & podman stop next-friends-db | Out-Null }
+& podman container exists ft-next-db 2>$null
+if ($LASTEXITCODE -eq 0) { & podman stop ft-next-db | Out-Null }
 
 Write-Host 'Ft_Next arrêté.'

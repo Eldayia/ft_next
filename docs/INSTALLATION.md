@@ -69,12 +69,14 @@ vérifier la provenance et la politique applicable par l'administrateur.
 
 Les destinations par défaut sont :
 
-- Linux : `~/.local/share/next-friends`
-- Windows : `%LOCALAPPDATA%\NextFriends`
+- Linux : `~/.local/share/ft_next`
+- Windows : `%LOCALAPPDATA%\Ft_Next`
 
-Ces noms techniques historiques sont conservés. Des raccourcis utilisateur sont
-créés si possible, sans écraser un raccourci existant. À défaut, lancer
-`launch.sh` / `launch.cmd` dans la racine installée.
+Ces chemins sont des identifiants persistants depuis la release suivant 0.1.1 ;
+ne plus les renommer sans migration. Des raccourcis utilisateur sont créés si
+possible, sans écraser un raccourci existant. À défaut, lancer `launch-desktop.sh`
+/ `launch-desktop.cmd` dans la racine installée (`launch.sh` / `launch.cmd`
+restent valables).
 
 **Installation neuve uniquement :** une cible déjà existante, même vide, est
 refusée ; une installation active ne peut pas être écrasée et les checkouts Git
@@ -136,9 +138,9 @@ Les profils ne sont pas des comptes en ligne.
   `platform: linux-x64|win32-x64`, `updaterProtocol: 1`.
 - `.local/db.json` et le reste de `.local/` : configuration, secrets, état
   opérationnel et journaux. Ne pas publier ce dossier.
-- **Données PostgreSQL réelles : volume Podman `next-friends-postgres`.**
+- **Données PostgreSQL réelles : volume Podman `ft-next-postgres`.**
   Sauvegarder `.local/` seul ne sauvegarde pas la base.
-- Conteneur PostgreSQL : `next-friends-db` ; les identifiants persistants et
+- Conteneur PostgreSQL : `ft-next-db` ; les identifiants persistants et
   l'étiquette propriétaire liée au chemin racine sont à conserver.
 - Menu Linux : `com.ft_next.training.desktop`.
 

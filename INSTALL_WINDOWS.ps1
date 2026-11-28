@@ -1,8 +1,8 @@
 ﻿$ErrorActionPreference = 'Continue'
 
 $Root = $PSScriptRoot
-$Target = Join-Path $env:LOCALAPPDATA 'NextFriends'
-# Preserve the established install location as a data-compatibility path.
+$Target = Join-Path $env:LOCALAPPDATA 'Ft_Next'
+# Chemin d'installation : identifiants persistants depuis la release suivant 0.1.1 ; ne plus les renommer sans migration.
 $StartMenu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Ft_Next.lnk'
 $Desktop = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Ft_Next.lnk'
 
@@ -78,7 +78,7 @@ if (-not (Test-Path (Join-Path $Target '.local\db.json')) -and
     (Test-Path (Join-Path $Root '.local\db.json'))) {
   Copy-Item (Join-Path $Root '.local\db.json') (Join-Path $Target '.local\db.json')
 }
-$serviceOwner = (& podman inspect --format '{{index .Config.Labels "app.next.friends"}}' next-friends-db 2>$null)
+$serviceOwner = (& podman inspect --format '{{index .Config.Labels "app.ft_next"}}' ft-next-db 2>$null)
 if ($LASTEXITCODE -eq 0 -and $serviceOwner.Trim() -eq $Root -and $Root -ne $Target) {
   $env:FT_NEXT_MIGRATE_OWNER_FROM = $Root
 }
@@ -87,7 +87,7 @@ try {
 } finally {
   Remove-Item Env:FT_NEXT_MIGRATE_OWNER_FROM -ErrorAction SilentlyContinue
 }
-& podman stop next-friends-db *> $null
+& podman stop ft-next-db *> $null
 
 $shell = New-Object -ComObject WScript.Shell
 foreach ($link in @($StartMenu, $Desktop)) {

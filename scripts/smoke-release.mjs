@@ -162,7 +162,7 @@ async function smokeInstallation({directory, names, meta, work}) {
     ].join('; ')])).stdout);
     check(Object.values(userLocations).every(value => typeof value === 'string' && path.isAbsolute(value)), 'Cannot resolve real Windows user folders');
     shortcutsBefore = await Promise.all(['DesktopDirectory', 'Programs'].map(key => optionalRead(path.join(userLocations[key], 'Ft_Next.lnk'))));
-    logsBefore = await optionalList(path.join(userLocations.LocalApplicationData, 'Ft_Next', 'InstallerLogs'));
+    logsBefore = await optionalList(path.join(userLocations.LocalApplicationData, 'Ft_Next-InstallerLogs'));
     const setupLog = path.join(work, 'setup.log');
     try {
       result = await exec(installer, windowsSetupArguments({target, logFile: setupLog}),
@@ -190,7 +190,7 @@ async function smokeInstallation({directory, names, meta, work}) {
   if (userLocations) {
     assert.deepEqual(await Promise.all(['DesktopDirectory', 'Programs'].map(key => optionalRead(path.join(userLocations[key], 'Ft_Next.lnk')))),
       shortcutsBefore, 'Silent no-shortcuts install changed real Windows shortcuts');
-    assert.deepEqual(await optionalList(path.join(userLocations.LocalApplicationData, 'Ft_Next', 'InstallerLogs')),
+    assert.deepEqual(await optionalList(path.join(userLocations.LocalApplicationData, 'Ft_Next-InstallerLogs')),
       logsBefore, 'Smoke diagnostics leaked into real Windows LocalAppData');
   }
   console.log(`Offline installation smoke passed: ${target}`);

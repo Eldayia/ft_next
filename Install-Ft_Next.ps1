@@ -16,7 +16,7 @@ try {
     }
     if (-not $TargetPath) {
         if (-not $env:LOCALAPPDATA) { throw 'LOCALAPPDATA absent.' }
-        $TargetPath = Join-Path $env:LOCALAPPDATA 'NextFriends'
+        $TargetPath = Join-Path $env:LOCALAPPDATA 'Ft_Next'
     }
     $arguments = @($installer, '--source', $PSScriptRoot, '--target', $TargetPath)
     if ($NoShortcuts) { $arguments += '--no-shortcuts' }

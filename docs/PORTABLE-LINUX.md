@@ -64,7 +64,7 @@ et [`podman(1)`](https://docs.podman.io/en/latest/markdown/podman.1.html).
 ## Installation facultative depuis l'archive
 
 `./install.sh` copie le payload hors ligne vers
-`~/.local/share/next-friends` et propose des raccourcis utilisateur. Le payload
+`~/.local/share/ft_next` et propose des raccourcis utilisateur. Le payload
 auto-extractible `Ft_Next-vVERSION-linux-x64-install.run` fournit le même
 parcours sans extraction manuelle préalable.
 
@@ -82,8 +82,8 @@ Le premier lancement crée `.local/installation.json` (schéma `1`, mode
 même bootstrap et superviseur.
 
 **Conserver le chemin racine et tout `.local/`.** Les données PostgreSQL se
-trouvent réellement dans le volume `next-friends-postgres`, pas dans une copie
-de `.local/`. Ne pas supprimer ce volume, le conteneur `next-friends-db`, leurs
+trouvent réellement dans le volume `ft-next-postgres`, pas dans une copie
+de `.local/`. Ne pas supprimer ce volume, le conteneur `ft-next-db`, leurs
 identifiants persistants ou leur étiquette propriétaire liée à la racine.
 Protéger `.local/db.json`, qui contient des secrets.
 

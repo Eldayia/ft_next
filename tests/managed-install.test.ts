@@ -146,10 +146,10 @@ test('installation neuve hors ligne : même payload, chemins espaces/Unicode, me
 test('racines historiques par défaut, indépendantes des noms de marque et de XDG_DATA_HOME', () => {
   const home = path.resolve('utilisateur été');
   assert.equal(defaultInstallTarget('linux-x64', { XDG_DATA_HOME: path.resolve('ailleurs') }, home),
-    path.join(home, '.local/share/next-friends'));
+    path.join(home, '.local/share/ft_next'));
   const appdata = path.resolve('Local AppData');
   assert.equal(defaultInstallTarget('win32-x64', { LOCALAPPDATA: appdata }, home),
-    path.join(appdata, 'NextFriends'));
+    path.join(appdata, 'Ft_Next'));
   assert.throws(() => defaultInstallTarget('win32-x64', {}, home), /LOCALAPPDATA/);
   assert.throws(() => defaultInstallTarget('darwin-x64', {}, home), /Plateforme/);
 });
@@ -486,7 +486,7 @@ test('invariant HOME Inno : refuse fichiers applicatifs, métadonnées inconnues
   await mkdir(shell, { recursive: true });
   await assertNoApplicationHomeData(home);
   const unexpected = ['Roaming/Microsoft/Windows/Start Menu/Programs/Ft_Next.lnk',
-    'Local/installer.log', '.env', '.local/db.json', 'Local/NextFriends/bootstrap.mjs',
+    'Local/installer.log', '.env', '.local/db.json', 'Local/Ft_Next/bootstrap.mjs',
     'Local/Microsoft/Windows/Explorer/iconcache_unknown.db', 'Local/Microsoft/Windows/Explorer/iconcache_secret.db',
     'desktop.ini', 'Roaming/Microsoft/Windows/Start Menu/Programs/Programs/desktop.ini'];
   for (const [index, relative] of unexpected.entries()) {
@@ -498,8 +498,8 @@ test('invariant HOME Inno : refuse fichiers applicatifs, métadonnées inconnues
       (error: Error) => error.message.includes('Arbre HOME synthétique') && error.message.includes(path.basename(file)));
   }
   // Even an empty accidental default installation directory is forbidden.
-  await mkdir(path.join(home, 'Local', 'NextFriends'), { recursive: true });
-  await assert.rejects(assertNoApplicationHomeData(home), /NextFriends/);
+  await mkdir(path.join(home, 'Local', 'Ft_Next'), { recursive: true });
+  await assert.rejects(assertNoApplicationHomeData(home), /Ft_Next/);
 });
 
 test('invariant HOME Inno : refuse un lien même sous un nom de métadonnée autorisé', async t => {
@@ -561,20 +561,20 @@ test('wrappers et setup : runtime embarqué, privilèges user, pas npm/build/ins
   assert.match(linux, /exec "\$NODE" "\$ROOT\/scripts\/install-managed\.mjs" --source "\$ROOT" "\$@"/);
   assert.match(ps, /Join-Path \$PSScriptRoot 'runtime\\node\.exe'/);
   assert.match(ps, /& \$node @arguments/);
-  assert.match(ps, /Join-Path \$env:LOCALAPPDATA 'NextFriends'/);
+  assert.match(ps, /Join-Path \$env:LOCALAPPDATA 'Ft_Next'/);
   assert.match(cmd, /setlocal DisableDelayedExpansion/i);
   assert.doesNotMatch(cmd, /ExecutionPolicy\s+Bypass|%\*/i);
   assert.match(inno, /#ifndef PayloadDir/);
   assert.match(inno, /#ifndef OutputDir/);
   assert.match(inno, /#ifndef AppVersion/);
   assert.match(inno, /OutputBaseFilename=Ft_Next-v\{#AppVersion\}-win32-x64-setup/);
-  assert.match(inno, /DefaultDirName=\{localappdata\}\\NextFriends/);
+  assert.match(inno, /DefaultDirName=\{localappdata\}\\Ft_Next/);
   assert.match(inno, /PrivilegesRequired=lowest/);
   assert.match(inno, /CreateAppDir=no/);
   assert.match(inno, /Uninstallable=no/);
   assert.match(inno, /Result := not DirExists\(Target\) and not FileExists\(Target\)/);
   assert.match(inno, /unchecked/);
-  assert.match(inno, /\{localappdata\}\\Ft_Next\\InstallerLogs/);
+  assert.match(inno, /\{localappdata\}\\Ft_Next-InstallerLogs/);
   assert.match(inno, /--log-file/);
   assert.match(inno, /chemins de recuperation : ' \+ LogFile/);
   assert.match(inno, /SaveStringToFile\(LogFile/);

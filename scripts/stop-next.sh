@@ -16,8 +16,8 @@ if [[ -f "$PIDFILE" ]]; then
   rm -f "$PIDFILE"
 fi
 
-if podman container exists next-friends-db 2>/dev/null; then
-  podman stop next-friends-db >/dev/null
+if podman container exists ft-next-db 2>/dev/null; then
+  podman stop ft-next-db >/dev/null
 fi
 
 printf 'Ft_Next arrêté.\n'
