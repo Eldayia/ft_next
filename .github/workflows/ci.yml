@@ -87,6 +87,9 @@ jobs:
           tests/update-network.test.ts
           tests/update-ui.test.ts
           tests/theme.test.ts
+          tests/editor-prefs.test.ts
+          tests/editor-policy.test.ts
+          tests/header42.test.ts
           tests/navigation.test.ts
           tests/release-packaging.test.ts
           tests/release-workflow.test.ts
