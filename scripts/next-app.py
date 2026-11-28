@@ -63,7 +63,7 @@ def start_server(log) -> subprocess.Popen | None:
 class NextApplication(Gtk.Application):
     def __init__(self) -> None:
         super().__init__(
-            application_id="com.next.training.friends",
+            application_id="com.ft_next.training",
             flags=Gio.ApplicationFlags.FLAGS_NONE,
         )
         self.window: Gtk.ApplicationWindow | None = None
@@ -184,5 +184,6 @@ class NextApplication(Gtk.Application):
 
 
 if __name__ == "__main__":
+    GLib.set_prgname("com.ft_next.training")
     app = NextApplication()
     raise SystemExit(app.run(sys.argv))

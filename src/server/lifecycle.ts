@@ -30,7 +30,7 @@ export const instanceId = process.env.FT_NEXT_INSTANCE_ID && /^[a-zA-Z0-9_-]{1,1
 export function createLifecycle(options: {
   runnerBusy: () => boolean;
   timedActivity: () => Promise<boolean>;
-  send: (message: {type: 'update-apply' | 'quiescent'; jobId: string} |
+  send: (message: {type: 'update-apply' | 'quiescent'; jobId: string} | {type: 'quit-request'} |
     {type: 'update-restart-old'; jobId: string; errorCode: 'UPDATE_CLOSE_FAILED' | 'UPDATE_CLOSE_TIMEOUT'}) => Promise<void>;
   closePool: () => Promise<void>;
   closeServer?: (server: Server) => Promise<void>;

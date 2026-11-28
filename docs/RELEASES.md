@@ -121,16 +121,54 @@ Une release modifiant ces éléments ne doit pas être forcée via l'auto-update
 elle nécessite une migration contrôlée. Il n'existe pas de rollback général des
 services, du schéma SQL ou d'une migration destructive.
 
+### Release suivant 0.1.1 : renommage des identifiants persistants
+
+Cette release remplace l'ancien nom de marque dans les identifiants
+persistants (conteneur `ft-next-db`, volume `ft-next-postgres`, image
+`localhost/ft-next-runner:1`, étiquette `app.ft_next`, racines `~/.local/share/ft_next`
+et `%LOCALAPPDATA%\Ft_Next`, journaux Windows dans
+`%LOCALAPPDATA%\Ft_Next-InstallerLogs`). `scripts/services.ts` change donc
+l'empreinte `serviceFingerprint` : une installation 0.1.1 n'est **pas** mise à
+jour automatiquement et voit `SERVICE_MISMATCH` (installation manuelle
+requise). Aucune migration de données n'est fournie ; la progression ne
+suit pas toute seule. Procédure :
+
+1. Avant de désinstaller, dans l'ancienne version : **Compte et réglages** →
+   **Exporter ma progression** (un fichier par blaze).
+2. Arrêter puis supprimer l'ancien conteneur `next-friends-db` (`podman stop
+   next-friends-db && podman rm next-friends-db`) : il occupe
+   `127.0.0.1:54330` et la création de `ft-next-db` échouerait.
+3. Supprimer l'ancienne racine d'installation, l'ancienne image Podman et, une
+   fois la progression exportée, l'ancien volume : sa suppression détruit
+   définitivement les données qu'il contient.
+4. Supprimer les anciens raccourcis : Linux
+   `~/.local/share/applications/com.ft_next.training.desktop` et la copie du
+   Bureau (qui pointent vers `next-friends`) ; Windows `Ft_Next.lnk` (qui
+   pointe vers `NextFriends`). L'installateur ne remplace jamais un raccourci
+   existant : un raccourci 0.1.1 conservé lancerait l'ancienne installation.
+5. Installer la nouvelle release à neuf, puis **Compte et réglages** →
+   **Importer une sauvegarde…** avec le même blaze.
+
+Un volume ou un conteneur ancien restant n'est pas réutilisé par la nouvelle
+version.
+
 `bootstrap.mjs` et les lanceurs `launch.sh` / `launch.cmd` sont des points
 d'entrée **stables de protocole 1**, hors remplacement par les bundles.
 Un changement de ce protocole impose une migration contrôlée, et non une
 promesse que le bootstrap sera auto-remplacé.
 
+Les raccourcis créés à l'installation pointent vers `launch-desktop.sh`
+(Linux, `Terminal=false`) ou `launch-desktop.cmd` (Windows, console minimisée),
+eux aussi stables et jamais remplacés par un bundle. La mise à jour automatique
+**ne réécrit pas les raccourcis existants** : un raccourci créé avant ce
+changement (`Terminal=true`, `launch.sh` ou `launch.cmd`) garde son ancien
+comportement jusqu'à sa recréation.
+
 ## Persistance, récupération et limites opérationnelles
 
 L'updater garde la **même racine**. `.local/` est exclu du payload remplaçable
-et préservé ; le volume PostgreSQL réel `next-friends-postgres`, le conteneur
-`next-friends-db`, leurs identifiants et l'étiquette propriétaire liée au chemin
+et préservé ; le volume PostgreSQL réel `ft-next-postgres`, le conteneur
+`ft-next-db`, leurs identifiants et l'étiquette propriétaire liée au chemin
 racine ne doivent pas être renommés ou supprimés.
 
 Les jobs utilisent `.local/updates/<jobId>/` pour archive, staging, journal
@@ -139,7 +177,10 @@ Les jobs utilisent `.local/updates/<jobId>/` pour archive, staging, journal
 opération interrompue. Le runtime du helper est copié hors du payload dans
 `.local/updater-runtime` ; c'est notamment nécessaire sous Windows pour ne pas
 garder le `node.exe` remplacé ouvert. Le redémarrage écrit aussi
-`.local/update-supervisor.log`.
+`.local/update-supervisor.log`. Le superviseur détaché écrit
+`.local/logs/supervisor.log` et les lanceurs de raccourcis
+`.local/logs/launcher.log` ; `.local/supervisor.json` (pid, port, identifiant
+d'instance) est écrit quand l'instance est prête et supprimé à son arrêt.
 
 Le code prévoit un retour à l'ancien payload en cas d'échec du healthcheck et
 une récupération au lancement après interruption. Ce n'est pas une garantie

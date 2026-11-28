@@ -49,3 +49,8 @@ export async function updateApi(path:string,signal:AbortSignal,body?:unknown,tok
   }
   return data;
 }
+
+export type HealthInfo={app:'Ft_Next';status:'ok';version:number;appVersion:string;instanceId:string;canQuit?:boolean};
+export async function quitApp():Promise<void>{
+  await api('/app/quit',{});
+}

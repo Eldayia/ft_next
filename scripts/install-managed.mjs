@@ -17,7 +17,7 @@ const directories = new Set([
 ]);
 const files = new Set([
   'release.json', 'package.json', 'package-lock.json', 'index.html', 'vite.config.ts',
-  'launch.sh', 'launch.cmd', 'bootstrap.mjs', 'install.sh', 'Install-Ft_Next.ps1', 'Install-Ft_Next.cmd',
+  'launch.sh', 'launch-desktop.sh', 'launch.cmd', 'launch-desktop.cmd', 'bootstrap.mjs', 'install.sh', 'Install-Ft_Next.ps1', 'Install-Ft_Next.cmd',
   'README.md', 'PROJECT_STATUS.md', 'LICENSE', 'NODE-LICENSE', 'THIRD-PARTY-LICENSES.json',
 ]);
 const platforms = new Set(['linux-x64', 'win32-x64']);
@@ -53,9 +53,9 @@ async function refuseCheckout(directory) {
 }
 
 export function defaultInstallTarget(platform, env = process.env, home = os.homedir()) {
-  if (platform === 'linux-x64') return path.join(home, '.local', 'share', 'next-friends');
+  if (platform === 'linux-x64') return path.join(home, '.local', 'share', 'ft_next');
   if (platform === 'win32-x64' && env.LOCALAPPDATA)
-    return path.join(env.LOCALAPPDATA, 'NextFriends');
+    return path.join(env.LOCALAPPDATA, 'Ft_Next');
   throw new Error('Plateforme non prise en charge ou LOCALAPPDATA absent.');
 }
 
@@ -76,6 +76,7 @@ async function validatePayload(source, platform) {
   const required = [
     platform === 'linux-x64' ? 'runtime/bin/node' : 'runtime/node.exe',
     platform === 'linux-x64' ? 'launch.sh' : 'launch.cmd',
+    platform === 'linux-x64' ? 'launch-desktop.sh' : 'launch-desktop.cmd',
     'bootstrap.mjs', 'scripts/supervisor.mjs', 'scripts/update-core.mjs',
     'scripts/install-managed.mjs', 'package.json', 'dist/index.html',
     'src/server/index.ts', 'node_modules/tsx/dist/loader.mjs',
@@ -136,10 +137,14 @@ export function linuxDesktopEntry(target) {
   return [
     '[Desktop Entry]', 'Type=Application', 'Version=1.0', 'Name=Ft_Next',
     'Comment=Entraînement C adaptatif local',
-    `Exec=${desktopArgument(path.join(target, 'launch.sh'))}`,
+    `Exec=${desktopArgument(path.join(target, 'launch-desktop.sh'))}`,
     `Path=${desktopString(target)}`,
     `Icon=${desktopString(path.join(target, 'public', 'ft_next.svg'))}`,
-    'Terminal=true', 'Categories=Development;Education;', 'StartupNotify=false', '',
+    'Terminal=false', 'Categories=Development;Education;', 'StartupNotify=false',
+    'Actions=stop;', '',
+    '[Desktop Action stop]', 'Name=Quitter Ft_Next',
+    `Exec=${desktopArgument(path.join(target, 'runtime', 'bin', 'node'))} ${desktopArgument(path.join(target, 'scripts', 'supervisor.mjs'))} --stop`,
+    '',
   ].join('\n');
 }
 
@@ -159,8 +164,9 @@ export function windowsShortcutScript(target, folders) {
     "  $temporary = Join-Path $folder ('.Ft_Next-' + [Guid]::NewGuid().ToString('N') + '.lnk')",
     "  try {",
     "    $link = $shell.CreateShortcut($temporary)",
-    "    $link.TargetPath = Join-Path $root 'launch.cmd'",
+    "    $link.TargetPath = Join-Path $root 'launch-desktop.cmd'",
     "    $link.WorkingDirectory = $root",
+    "    $link.WindowStyle = 7",
     "    $link.Description = 'Ft_Next'",
     "    $icon = Join-Path $root 'public\\ft_next.ico'",
     "    if (Test-Path -LiteralPath $icon) { $link.IconLocation = $icon }",
@@ -204,7 +210,7 @@ async function createShortcuts(target, platform, options) {
         try { await handle.writeFile(linuxDesktopEntry(target)); } finally { await handle.close(); }
         await chmod(destination, 0o755);
       } catch (error) {
-        warnings.push(`Raccourci non créé (${destination}) : ${error.message}. Lancer ${path.join(target, 'launch.sh')}.`);
+        warnings.push(`Raccourci non créé (${destination}) : ${error.message}. Lancer ${path.join(target, 'launch-desktop.sh')}.`);
       }
     }
   } else {
@@ -214,9 +220,9 @@ async function createShortcuts(target, platform, options) {
     const executable = path.join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const result = spawnSync(executable, [
       '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64'),
-    ], { encoding: 'utf8', timeout: 15000, env, windowsHide: true });
+    ], { encoding: 'utf8', timeout: 60000, env, windowsHide: true });
     if (result.status !== 0)
-      warnings.push(`Raccourcis Windows non créés : ${result.error?.message || result.stderr || 'PowerShell indisponible'}. Lancer ${path.join(target, 'launch.cmd')}.`);
+      warnings.push(`Raccourcis Windows non créés : ${result.error?.message || result.stderr || 'PowerShell indisponible'}. Lancer ${path.join(target, 'launch-desktop.cmd')}.`);
     else if (result.stdout.trim()) warnings.push(result.stdout.trim());
   }
   return warnings;
@@ -302,6 +308,7 @@ export async function installManaged(options) {
     await copyPayload(source, stage, options.copyFile);
     if (platform === 'linux-x64') {
       await chmod(path.join(stage, 'launch.sh'), 0o755);
+      await chmod(path.join(stage, 'launch-desktop.sh'), 0o755);
       if (await exists(path.join(stage, 'install.sh'))) await chmod(path.join(stage, 'install.sh'), 0o755);
     }
     await writeInstallation(stage, platform);
@@ -386,7 +393,7 @@ async function main(args) {
     await report(`Ft_Next installé : ${result.target}\nMises à jour : même lanceur supervisé que le portable ; aucun ancien lanceur source.`);
     for (const warning of result.warnings) await report(warning, true);
     for (const message of prerequisiteMessages(platform)) await report(message);
-    await report(`Lancement manuel : ${path.join(result.target, platform === 'linux-x64' ? 'launch.sh' : 'launch.cmd')}`);
+    await report(`Lancement manuel : ${path.join(result.target, platform === 'linux-x64' ? 'launch.sh' : 'launch.cmd')} (s'exécute en arrière-plan ; bouton « Quitter Ft_Next » dans l'interface, ou scripts/supervisor.mjs --stop)`);
     await report('Ne pas déplacer cette racine après le premier lancement. .local et les volumes persistants doivent être conservés.');
   } catch (error) {
     if (log) {

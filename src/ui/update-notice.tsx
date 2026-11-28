@@ -1,4 +1,4 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useEffect, useRef, useState, useSyncExternalStore} from 'react';
 import {UpdateApiError,updateApi} from './api';
 import {getUpdateCoordinator,updateCoordinationError} from './update-coordination';
 
@@ -71,6 +71,18 @@ function pause(ms:number,signal:AbortSignal){
 function validHealth(value:Health):boolean{
   return value?.app==='Ft_Next'&&value.status==='ok'&&value.version===1&&typeof value.appVersion==='string'&&typeof value.instanceId==='string'&&!!value.instanceId;
 }
+// Version proposée tant que la notice est affichée ; lue par l'indicateur de l'en-tête.
+let availableVersion:string|null=null;
+const availabilityListeners=new Set<()=>void>();
+function publishAvailability(version:string|null){
+  if(version===availableVersion)return;
+  availableVersion=version;
+  for(const listener of availabilityListeners)listener();
+}
+export function useUpdateAvailability(){
+  return useSyncExternalStore(listener=>{availabilityListeners.add(listener);return()=>{availabilityListeners.delete(listener);};},()=>availableVersion,()=>null);
+}
+
 export function UpdateNotice() {
   const [info,setInfo]=useState<UpdateInfo|null>(null);
   const [consent,setConsent]=useState(false),[running,setRunning]=useState(false);
@@ -217,9 +229,11 @@ export function UpdateNotice() {
     }
   }
 
+  const offeredVersion=info&&(info.available||resume)?resume?.targetVersion??info.latestVersion??null:null;
+  useEffect(()=>{publishAvailability(offeredVersion);return()=>publishAvailability(null);},[offeredVersion]);
   if(!info||!info.available&&!resume)return null;
   const link=safeReleaseUrl(info.releaseUrl),supported=info.supported===true&&!updateCoordinationError();
-  return <section className="update-notice" aria-label="Mise à jour de Ft_Next">
+  return <section id="update-notice" tabIndex={-1} className="update-notice" aria-label="Mise à jour de Ft_Next">
     <div className="update-content">
       <p className="update-text">Nouvelle version disponible : <span className="update-version">{resume?.targetVersion??info.latestVersion}</span></p>
       {resume&&!running&&<p>Une préparation est déjà enregistrée. Tu peux la reprendre sans retélécharger les fichiers.</p>}

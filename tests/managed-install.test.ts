@@ -91,7 +91,9 @@ async function fixture(t: TestContext, platform = 'linux-x64') {
     'scripts/supervisor.mjs': '// supervisor',
     'scripts/update-core.mjs': '// update core',
     'launch.sh': '#!/bin/sh\nexit 0\n',
+    'launch-desktop.sh': '#!/bin/sh\nexit 0\n',
     'launch.cmd': '@echo off\r\n',
+    'launch-desktop.cmd': '@echo off\r\n',
     'install.sh': '#!/bin/sh\n',
     'Install-Ft_Next.cmd': '@echo off\r\n',
     'Install-Ft_Next.ps1': '# installer',
@@ -146,10 +148,10 @@ test('installation neuve hors ligne : même payload, chemins espaces/Unicode, me
 test('racines historiques par défaut, indépendantes des noms de marque et de XDG_DATA_HOME', () => {
   const home = path.resolve('utilisateur été');
   assert.equal(defaultInstallTarget('linux-x64', { XDG_DATA_HOME: path.resolve('ailleurs') }, home),
-    path.join(home, '.local/share/next-friends'));
+    path.join(home, '.local/share/ft_next'));
   const appdata = path.resolve('Local AppData');
   assert.equal(defaultInstallTarget('win32-x64', { LOCALAPPDATA: appdata }, home),
-    path.join(appdata, 'NextFriends'));
+    path.join(appdata, 'Ft_Next'));
   assert.throws(() => defaultInstallTarget('win32-x64', {}, home), /LOCALAPPDATA/);
   assert.throws(() => defaultInstallTarget('darwin-x64', {}, home), /Plateforme/);
 });
@@ -330,7 +332,7 @@ test('liens relatifs de dépendances restent internes après installation', { sk
   assert.equal(await readFile(path.join(target, 'node_modules/.bin/tsx'), 'utf8'), '// prod');
 });
 
-test('raccourcis Linux menu/bureau user pointent launch.sh et ne remplacent pas un fichier existant', async t => {
+test('raccourcis Linux menu/bureau user pointent launch-desktop.sh et ne remplacent pas un fichier existant', async t => {
   const { source, target, temporary } = await fixture(t);
   const home = path.join(temporary, 'home isolé');
   const data = path.join(home, 'données XDG');
@@ -347,8 +349,17 @@ test('raccourcis Linux menu/bureau user pointent launch.sh et ne remplacent pas 
   const shortcut = await readFile(path.join(desktop, 'com.ft_next.training.desktop'), 'utf8');
   await assertSameDirectory(result.target, target);
   assert.equal(shortcut, linuxDesktopEntry(result.target));
-  assert.match(shortcut, /^Exec=".*launch\.sh"$/m);
-  assert.match(shortcut, /Terminal=true/);
+  assert.match(shortcut, /^Exec=".*launch-desktop\.sh"$/m);
+  assert.match(shortcut, /^Terminal=false$/m);
+  assert.match(shortcut, /^Actions=stop;$/m);
+  assert.match(shortcut, /^\[Desktop Action stop\]$/m);
+  // Exec arguments are escaped twice (Exec quoting, then Desktop Entry string),
+  // so each separator of a native Windows path becomes four backslashes.
+  const sep = path.sep === '/' ? '\\/' : '\\\\{4}';
+  assert.match(shortcut, new RegExp(`^Exec=".*runtime${sep}bin${sep}node" ".*scripts${sep}supervisor\\.mjs" --stop$`, 'm'));
+  // Windows has no POSIX execute bits: chmod only toggles read-only there.
+  if (process.platform !== 'win32')
+    assert.equal((await stat(path.join(result.target, 'launch-desktop.sh'))).mode & 0o777, 0o755);
   assert.doesNotMatch(shortcut, /launch-next|python|powershell/i);
 });
 
@@ -361,7 +372,7 @@ test('format .desktop échappe pourcentages, guillemets, dollars, backticks et s
   assert.ok(exec.includes('\\\\`tick\\\\`'));
   assert.ok(exec.includes('\\\\\"quote\\\\\"'));
   assert.ok(exec.includes('\\\\\\\\slash\\nline'));
-  assert.equal(entry.split('\n').filter((line: string) => line.startsWith('Exec=')).length, 1);
+  assert.equal(entry.split('\n').filter((line: string) => line.startsWith('Exec=')).length, 2);
 });
 
 test('CLI offline --source --target --no-shortcuts fonctionne sans Node système, npm ou Podman sur PATH', async t => {
@@ -413,6 +424,8 @@ test('script raccourcis Windows : temporaire unique, Move no-replace et nettoyag
   assert.ok(script.includes("$root = 'C:\\Users\\été ''quote'' $env:HOME\\Ft_Next'"));
   assert.match(script, /Guid\]::NewGuid\(\)/);
   assert.match(script, /CreateShortcut\(\$temporary\)/);
+  assert.match(script, /\$link\.WindowStyle = 7/);
+  assert.match(script, /TargetPath = Join-Path \$root 'launch-desktop\.cmd'/);
   assert.match(script, /\[IO\.File\]::Move\(\$temporary, \$file\)/);
   assert.match(script, /finally \{\s+\[IO\.File\]::Delete\(\$temporary\)/);
   assert.doesNotMatch(script, /CreateShortcut\(\$file\)|Move\(\$temporary,\s*\$file,|Move-Item|Test-Path -LiteralPath \$file/);
@@ -422,21 +435,25 @@ test('Windows natif : création de raccourci et concurrent apparu avant Move con
   const { source, temporary } = await fixture(t, 'win32-x64');
   const folder = path.join(temporary, "raccourcis été 'quote'");
   const executable = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  // A Windows PowerShell 5.1 + COM run usually takes ~3 s on CI but once
+  // exceeded 15 s on a fresh runner; this test checks semantics, not speed.
   function run(script: string) {
     return spawnSync(executable, [
       '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64'),
-    ], { encoding: 'utf8', timeout: 15000, windowsHide: true });
+    ], { encoding: 'utf8', timeout: 60000, windowsHide: true });
   }
+  const failure = (result: ReturnType<typeof run>) =>
+    `status=${result.status} signal=${result.signal} error=${result.error?.message ?? ''}\n${result.stderr}`;
   const script = windowsShortcutScript(source, [folder]);
   const race = run(script.replace('[IO.File]::Move($temporary, $file)',
     "[IO.File]::WriteAllText($file, 'foreign shortcut'); [IO.File]::Move($temporary, $file)"));
-  assert.equal(race.status, 0, race.stderr);
+  assert.equal(race.status, 0, failure(race));
   const file = path.join(folder, 'Ft_Next.lnk');
   assert.equal(await readFile(file, 'utf8'), 'foreign shortcut');
   assert.deepEqual(await readdir(folder), ['Ft_Next.lnk']);
   await rm(file);
   const success = run(script);
-  assert.equal(success.status, 0, success.stderr);
+  assert.equal(success.status, 0, failure(success));
   assert.ok((await stat(file)).size > 0);
   assert.deepEqual(await readdir(folder), ['Ft_Next.lnk']);
 });
@@ -448,7 +465,7 @@ test('contrat setup isolé : /DIR effectif partout, /NOSHORTCUTS transmis, ancie
   assert.match(inno, /Result := RemoveBackslashUnlessRoot\(ExpandFileName\(Result\)\)/);
   assert.match(inno, /Target := EffectiveTarget\(''\);\s+Result := not DirExists\(Target\) and not FileExists\(Target\)/);
   assert.match(inno, /Payload \+ '" --target "' \+ EffectiveTarget\(''\)/);
-  assert.match(inno, /Filename: "\{code:EffectiveTarget\}\\launch\.cmd"/);
+  assert.match(inno, /Filename: "\{code:EffectiveTarget\}\\launch-desktop\.cmd"/);
   assert.match(inno, /CompareText\(ParamStr\(I\), '\/NOSHORTCUTS'\) = 0/);
   assert.match(inno, /if NoShortcuts then\s+Parameters := Parameters \+ ' --no-shortcuts'/);
   assert.match(inno, /Check: not NoShortcuts/);
@@ -486,7 +503,7 @@ test('invariant HOME Inno : refuse fichiers applicatifs, métadonnées inconnues
   await mkdir(shell, { recursive: true });
   await assertNoApplicationHomeData(home);
   const unexpected = ['Roaming/Microsoft/Windows/Start Menu/Programs/Ft_Next.lnk',
-    'Local/installer.log', '.env', '.local/db.json', 'Local/NextFriends/bootstrap.mjs',
+    'Local/installer.log', '.env', '.local/db.json', 'Local/Ft_Next/bootstrap.mjs',
     'Local/Microsoft/Windows/Explorer/iconcache_unknown.db', 'Local/Microsoft/Windows/Explorer/iconcache_secret.db',
     'desktop.ini', 'Roaming/Microsoft/Windows/Start Menu/Programs/Programs/desktop.ini'];
   for (const [index, relative] of unexpected.entries()) {
@@ -498,8 +515,8 @@ test('invariant HOME Inno : refuse fichiers applicatifs, métadonnées inconnues
       (error: Error) => error.message.includes('Arbre HOME synthétique') && error.message.includes(path.basename(file)));
   }
   // Even an empty accidental default installation directory is forbidden.
-  await mkdir(path.join(home, 'Local', 'NextFriends'), { recursive: true });
-  await assert.rejects(assertNoApplicationHomeData(home), /NextFriends/);
+  await mkdir(path.join(home, 'Local', 'Ft_Next'), { recursive: true });
+  await assert.rejects(assertNoApplicationHomeData(home), /Ft_Next/);
 });
 
 test('invariant HOME Inno : refuse un lien même sous un nom de métadonnée autorisé', async t => {
@@ -561,20 +578,20 @@ test('wrappers et setup : runtime embarqué, privilèges user, pas npm/build/ins
   assert.match(linux, /exec "\$NODE" "\$ROOT\/scripts\/install-managed\.mjs" --source "\$ROOT" "\$@"/);
   assert.match(ps, /Join-Path \$PSScriptRoot 'runtime\\node\.exe'/);
   assert.match(ps, /& \$node @arguments/);
-  assert.match(ps, /Join-Path \$env:LOCALAPPDATA 'NextFriends'/);
+  assert.match(ps, /Join-Path \$env:LOCALAPPDATA 'Ft_Next'/);
   assert.match(cmd, /setlocal DisableDelayedExpansion/i);
   assert.doesNotMatch(cmd, /ExecutionPolicy\s+Bypass|%\*/i);
   assert.match(inno, /#ifndef PayloadDir/);
   assert.match(inno, /#ifndef OutputDir/);
   assert.match(inno, /#ifndef AppVersion/);
   assert.match(inno, /OutputBaseFilename=Ft_Next-v\{#AppVersion\}-win32-x64-setup/);
-  assert.match(inno, /DefaultDirName=\{localappdata\}\\NextFriends/);
+  assert.match(inno, /DefaultDirName=\{localappdata\}\\Ft_Next/);
   assert.match(inno, /PrivilegesRequired=lowest/);
   assert.match(inno, /CreateAppDir=no/);
   assert.match(inno, /Uninstallable=no/);
   assert.match(inno, /Result := not DirExists\(Target\) and not FileExists\(Target\)/);
   assert.match(inno, /unchecked/);
-  assert.match(inno, /\{localappdata\}\\Ft_Next\\InstallerLogs/);
+  assert.match(inno, /\{localappdata\}\\Ft_Next-InstallerLogs/);
   assert.match(inno, /--log-file/);
   assert.match(inno, /chemins de recuperation : ' \+ LogFile/);
   assert.match(inno, /SaveStringToFile\(LogFile/);

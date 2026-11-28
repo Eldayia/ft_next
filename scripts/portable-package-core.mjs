@@ -35,6 +35,8 @@ export async function stageApplication(repo, stage) {
     await copyRegularFile(path.join(repo, name), path.join(stage, name), repo);
   await copyRegularFile(path.join(repo, 'launch.sh'), path.join(stage, 'launch.sh'), repo);
   await chmod(path.join(stage, 'launch.sh'), 0o755);
+  await copyRegularFile(path.join(repo, 'launch-desktop.sh'), path.join(stage, 'launch-desktop.sh'), repo);
+  await chmod(path.join(stage, 'launch-desktop.sh'), 0o755);
   // Legacy minimal fixtures have no updater. Once any kernel file is present,
   // require the entire kernel; production packaging always checks it separately.
   const kernelPresent = await Promise.all(kernelFiles.map(async name => {
@@ -51,7 +53,7 @@ export async function stageApplication(repo, stage) {
     }
   }
   for (const name of [
-    'launch.cmd', 'install.sh', 'Install-Ft_Next.ps1', 'Install-Ft_Next.cmd',
+    'launch.cmd', 'launch-desktop.cmd', 'install.sh', 'Install-Ft_Next.ps1', 'Install-Ft_Next.cmd',
     'scripts/install-managed.mjs', 'scripts/windows-installer.iss',
     'scripts/update-core.d.mts', 'scripts/update-bundle.d.mts', 'scripts/update-helper.d.mts',
     'scripts/supervisor.d.mts', 'scripts/podman-target.d.mts',
@@ -136,7 +138,7 @@ export async function removeDependencyBins(stage) {
 }
 
 export async function assertCompleteStage(stage) {
-  for (const name of [...kernelFiles, 'launch.sh', 'launch.cmd', 'scripts/launch-portable.ts', 'scripts/portable-launcher-core.ts']) {
+  for (const name of [...kernelFiles, 'launch.sh', 'launch-desktop.sh', 'launch.cmd', 'launch-desktop.cmd', 'scripts/launch-portable.ts', 'scripts/portable-launcher-core.ts']) {
     if (!(await lstat(path.join(stage, name))).isFile())
       throw new Error(`Paquet portable incomplet : ${name}`);
   }

@@ -18,7 +18,7 @@
 AppId={{DA8434DC-0CC6-4FF8-B840-870955655A32}
 AppName=Ft_Next
 AppVersion={#AppVersion}
-DefaultDirName={localappdata}\NextFriends
+DefaultDirName={localappdata}\Ft_Next
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 CreateAppDir=no
@@ -37,7 +37,7 @@ WizardStyle=modern
 Source: "{#PayloadDir}\*"; DestDir: "{tmp}\Ft_Next-payload"; Excludes: ".local,.local\*,.git,.git\*,.github,.github\*,.env,.env.*,.npmrc"; Flags: ignoreversion recursesubdirs createallsubdirs deleteafterinstall
 
 [Run]
-Filename: "{code:EffectiveTarget}\launch.cmd"; Description: "Lancer Ft_Next (Podman et WSL2 doivent etre configures)"; Check: not NoShortcuts; Flags: shellexec nowait postinstall skipifsilent unchecked
+Filename: "{code:EffectiveTarget}\launch-desktop.cmd"; Description: "Lancer Ft_Next (Podman et WSL2 doivent etre configures)"; Check: not NoShortcuts; Flags: shellexec runminimized nowait postinstall skipifsilent unchecked
 
 [Code]
 function NoShortcuts(): Boolean;
@@ -56,7 +56,7 @@ begin
     Windows itself when CreateAppDir=no, so it must not be used here. }
   Result := ExpandConstant('{param:DIR}');
   if Result = '' then
-    Result := ExpandConstant('{localappdata}\NextFriends');
+    Result := ExpandConstant('{localappdata}\Ft_Next');
   if (Pos('"', Result) > 0) or (Pos(#13, Result) > 0) or (Pos(#10, Result) > 0) then
     RaiseException('Chemin /DIR invalide.');
   Result := RemoveBackslashUnlessRoot(ExpandFileName(Result));
@@ -98,7 +98,7 @@ begin
     if ExpandConstant('{param:DIR}') <> '' then
       LogDirectory := ExtractFileDir(EffectiveTarget('')) + '\Ft_Next-InstallerLogs'
     else
-      LogDirectory := ExpandConstant('{localappdata}\Ft_Next\InstallerLogs');
+      LogDirectory := ExpandConstant('{localappdata}\Ft_Next-InstallerLogs');
     if not ForceDirectories(LogDirectory) then
       RaiseException('Impossible de creer le dossier de diagnostic : ' + LogDirectory);
     LogFile := GenerateUniqueName(LogDirectory, '.log');

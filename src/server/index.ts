@@ -50,13 +50,21 @@ app.use((req,res,next)=>{
  if(req.path.startsWith('/api'))res.setHeader('Cache-Control','no-store');
  if(req.method==='POST'&&!req.is('application/json'))return res.status(415).json({error:'JSON requis.'});next();
 });
-app.get('/api/health',(_req,res)=>res.json({app:'Ft_Next',status:'ok',version:1,appVersion:currentVersion(),instanceId}));
+app.get('/api/health',(_req,res)=>res.json({app:'Ft_Next',status:'ok',version:1,appVersion:currentVersion(),instanceId,canQuit:managedLaunch()}));
 // The update router owns its raw parser so duplicate JSON keys cannot be
 // erased by the application's ordinary JSON parser.
 const updateService=createUpdateService({root,version:currentVersion(),notification:createUpdateChecker(),apply:jobId=>lifecycle.apply(jobId)});
 app.use('/api/updates',createUpdateRouter({port,service:updateService}));
 const json=express.json({limit:'128kb'}),importJson=express.json({limit:'20mb'});
 app.use((req,res,next)=>(req.path==='/api/import'?importJson:json)(req,res,next));
+// Before identify: `supervisor.mjs --stop` has no session cookie. Host/Origin/JSON checks above still apply.
+app.post('/api/app/quit',(_req,res)=>{
+ if(!managedLaunch())return res.status(404).json({error:'QUIT_UNAVAILABLE'});
+ // An update gate/drain/check is already answered 503 by the lifecycle middleware before this route.
+ if(runnerBusy())return res.status(409).json({error:'QUIT_BUSY'});
+ res.status(202).json({ok:true});
+ res.once('finish',()=>{void send({type:'quit-request'}).catch(()=>{});});
+});
 app.use('/api',identify);
 app.use('/api/auth',auth);
 app.use('/api',routes);

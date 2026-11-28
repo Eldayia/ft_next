@@ -77,7 +77,7 @@ Les releases sont publiées sur la page [Releases](https://github.com/Eldayia/ft
 | Windows x64 | `Ft_Next-vVERSION-win32-x64.zip`, puis `launch.cmd` | `Ft_Next-vVERSION-win32-x64-setup.exe` |
 
 - Les archives embarquent **Node.js 22.23.5** et l'application préconstruite : aucun Node, npm ou build n'est requis sur ton poste.
-- Les chemins d'installation par défaut sont `~/.local/share/next-friends` (Linux) et `%LOCALAPPDATA%\NextFriends` (Windows).
+- Les chemins d'installation par défaut sont `~/.local/share/ft_next` (Linux) et `%LOCALAPPDATA%\Ft_Next` (Windows).
 - Les installateurs refusent une cible existante, active ou située dans un checkout Git. Ne supprime pas et ne déplace pas une ancienne installation pour contourner ce refus.
 
 > [!WARNING]
@@ -105,7 +105,7 @@ npm start
 
 ## Utilisation
 
-1. Lance l'application (`./launch.sh` ou `launch.cmd` pour une release, `npm start` depuis les sources).
+1. Lance l'application : `./launch.sh` ou `launch.cmd` pour une release (le lanceur rend la main et ouvre le navigateur), `npm start` depuis les sources.
 2. Saisis ton blaze. Si tu le réutilises sur la même machine, Ft_Next recharge ton historique local.
 3. Choisis un exercice ou un Sprint, puis travaille dans l'atelier.
 
@@ -116,7 +116,16 @@ FT_NEXT_PORT=4400 npm start
 ```
 
 > [!TIP]
-> Garde le terminal du lanceur ouvert : **Ctrl+C** arrête l'application. Fermer seulement l'onglet du navigateur n'arrête pas le serveur.
+> Une release tourne en arrière-plan : aucun terminal à garder ouvert. Pour l'arrêter, utilise **Quitter Ft_Next** dans le menu latéral (avec confirmation), ou depuis la racine de Ft_Next : `runtime/bin/node scripts/supervisor.mjs --stop` (Linux) ou `runtime\node.exe scripts\supervisor.mjs --stop` (Windows). Un second lancement ouvre l'instance déjà en marche. Quitter arrête aussi le conteneur PostgreSQL `ft-next-db` (`podman stop` ; données et volume `ft-next-postgres` conservés). Fermer seulement l'onglet du navigateur n'arrête pas le serveur.
+
+> [!NOTE]
+> Les raccourcis Linux et Windows créés à l'installation ne sont pas réécrits par la mise à jour automatique. Un raccourci créé par la 0.1.1 lance l'ancienne installation (ancien nom, terminal ouvert) : supprime-le avant d'installer la release suivante, qui ne remplace jamais un raccourci existant, ou lance `launch-desktop.sh` / `launch-desktop.cmd`. Avant de désinstaller la 0.1.1, exporte ta progression (**Compte et réglages** → **Exporter ma progression**) puis importe-la dans la nouvelle installation ; arrête et supprime l'ancien conteneur `next-friends-db` (il occupe `127.0.0.1:54330`) et ne supprime l'ancien volume qu'après cet export. Détails : `docs/RELEASES.md`.
+
+**Thème.** Le sélecteur (écran d'entrée et menu latéral) propose Catppuccin Mocha (défaut), Catppuccin Macchiato, Catppuccin Frappé, Catppuccin Latte (clair), Sombre classique, Clair neutre et Automatique (Mocha ou Latte selon ton appareil). Le choix est mémorisé dans le navigateur.
+
+**Navigation.** Chaque écran a son adresse (`#/apprendre/entrainement`, `#/simuler`, etc.) : le bouton Retour du navigateur, le rechargement et le fil d'Ariane fonctionnent.
+
+**Raccourcis clavier.** `Alt+1` à `Alt+5` : Maintenant, Apprendre, Simuler, Progrès, Compte. `/` : rechercher un exercice. `?` : aide. `Alt+U` : aller à la mise à jour. `Échap` : revenir depuis une fiche ou une leçon. Ils sont inactifs dans un champ de saisie, pendant une session et pendant une mise à jour.
 
 **Sauvegarde.** Dans **Compte et réglages**, **Exporter ma progression** enregistre ton parcours dans un fichier `.json`, et **Importer une sauvegarde** le restaure (sur le même ordinateur ou un autre), en remplaçant la progression du blaze connecté. Exporte avant de réinstaller Podman ou de changer d'ordinateur.
 
@@ -197,4 +206,4 @@ Le détail des assets, du protocole de mise à jour et de la publication est dan
 - La projection d'examen est une estimation prudente, jamais une prédiction de note.
 - La distribution Linux/Windows, les mises à jour intégrées et les workflows de release sont en cours de validation finale (voir [PROJECT_STATUS.md](PROJECT_STATUS.md)).
 - Sous Windows, seule une connexion vérifiée vers une machine Podman locale est acceptée.
-- Ne supprime pas le volume Podman `next-friends-postgres` ni le conteneur `next-friends-db` : ils contiennent la base de données.
+- Ne supprime pas le volume Podman `ft-next-postgres` ni le conteneur `ft-next-db` : ils contiennent la base de données.

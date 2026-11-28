@@ -53,7 +53,7 @@ Podman reste à préparer séparément (Linux local/rootless ; Windows VM locale
 WSL2). Les installateurs refusent les cibles existantes/actives/Git et n'adoptent
 pas les anciennes installations source. Leur migration contrôlée **au même
 chemin**, avec sauvegardes, reste hors couverture. `.local/`, le volume
-`next-friends-postgres`, le conteneur `next-friends-db` et l'étiquette propriétaire
+`ft-next-postgres`, le conteneur `ft-next-db` et l'étiquette propriétaire
 liée à la racine doivent être conservés.
 
 Aucune nouvelle release, création de tag ou opération de push n'a été effectuée
