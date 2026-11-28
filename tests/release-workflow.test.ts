@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 import {promisify} from 'node:util';
+import {fileURLToPath} from 'node:url';
 
 // These build/release tools are plain Node ESM and intentionally need no tsx runtime.
 const {assembleRelease, buildInstaller, releaseNames, verifyIdentity, validateDraft} =
@@ -211,6 +212,91 @@ test('contrat smoke/Inno: même destination explicite, aucun raccourci ni log da
   assert.match(smoke, /windowsSetupArguments\(\{target, logFile: setupLog\}\)/);
   assert.match(smoke, /Silent no-shortcuts install changed real Windows shortcuts/);
   assert.match(smoke, /Smoke diagnostics leaked into real Windows LocalAppData/);
+});
+
+test('extraction partagée: API smoke conservée, helper pur et aucun import assemble vers smoke', async () => {
+  const helper = await import(new URL('../scripts/portable-archive.mjs', import.meta.url).href);
+  const smoke = await import(new URL('../scripts/smoke-release.mjs', import.meta.url).href);
+  assert.equal(smoke.extractPortable, helper.extractPortable);
+  const assembleSource = await readFile(new URL('../scripts/assemble-release.mjs', import.meta.url), 'utf8');
+  const helperSource = await readFile(new URL('../scripts/portable-archive.mjs', import.meta.url), 'utf8');
+  assert.match(assembleSource, /import \{extractPortable\} from '\.\/portable-archive\.mjs'/);
+  assert.doesNotMatch(assembleSource, /smoke-release\.mjs/);
+  assert.doesNotMatch(helperSource, /assemble-release\.mjs|smoke-release\.mjs|process\.argv/);
+});
+
+test('CLI installer: vrai main Windows atteint extraction puis compilation sans cycle TLA (simulation Linux)', {
+  skip: process.platform !== 'linux' || process.arch !== 'x64',
+}, async t => {
+  const f = await fixture(t);
+  const directory = f.directories[1];
+  const names = releaseNames(version, 'win32-x64');
+  await rm(path.join(directory, names.installer));
+  const cli = fileURLToPath(new URL('../scripts/assemble-release.mjs', import.meta.url));
+  const iss = fileURLToPath(new URL('../scripts/windows-installer.iss', import.meta.url));
+  const events = path.join(f.root, 'events.log');
+  const systemRoot = path.join(f.root, 'fake Windows é');
+  const powershell = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const compiler = path.join(f.root, 'fake Inno é', 'ISCC.exe');
+  const temporary = path.join(f.root, 'temporary');
+  await mkdir(temporary);
+  const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+  async function executable(filename: string, source: string) {
+    await mkdir(path.dirname(filename), {recursive: true});
+    const script = filename + '.mjs';
+    await writeFile(script, source);
+    await writeFile(filename, `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(script)} "$@"\n`, {mode: 0o755});
+  }
+  await executable(powershell, [
+    'import assert from "node:assert/strict";',
+    'import {appendFile,mkdir,readFile,writeFile} from "node:fs/promises";',
+    'import path from "node:path";',
+    'const args=process.argv.slice(2);',
+    'assert.deepEqual(args.slice(0,6),["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",args[5]]);',
+    'assert.equal(path.basename(args[5]),"expand-portable.ps1");',
+    `assert.equal(args[6],${JSON.stringify(path.join(directory, names.portable))});`,
+    'assert.equal(args.length,8);',
+    'const script=await readFile(args[5],"utf8");',
+    'assert.ok(script.includes("[System.IO.Compression.ZipFile]::ExtractToDirectory($Archive, $Destination)"));',
+    'assert.ok(script.includes("Unsafe archive path"));',
+    'await mkdir(path.join(args[7],"Ft_Next"));',
+    'await writeFile(path.join(args[7],"Ft_Next","extracted.txt"),"private extraction fixture");',
+    `await appendFile(${JSON.stringify(events)},"extraction\\n");`,
+  ].join('\n'));
+  await executable(compiler, [
+    'import assert from "node:assert/strict";',
+    'import {appendFile,readFile,writeFile} from "node:fs/promises";',
+    'import path from "node:path";',
+    'const args=process.argv.slice(2);',
+    'assert.equal(args.length,4);',
+    'assert.ok(args[0].startsWith("/DPayloadDir="));',
+    `assert.equal(args[1],${JSON.stringify(`/DOutputDir=${directory}`)});`,
+    `assert.equal(args[2],${JSON.stringify(`/DAppVersion=${version}`)});`,
+    `assert.equal(args[3],${JSON.stringify(iss)});`,
+    'assert.equal(await readFile(path.join(args[0].slice("/DPayloadDir=".length),"extracted.txt"),"utf8"),"private extraction fixture");',
+    `await appendFile(${JSON.stringify(events)},"compilation\\n");`,
+    `await writeFile(${JSON.stringify(path.join(directory, names.installer))},"nonempty compiled setup fixture");`,
+  ].join('\n'));
+  const entry = path.join(f.root, 'cli-entry.mjs');
+  await writeFile(entry, [
+    // Import native builtins before the test-only platform override. No production
+    // bypass is introduced: only this child sees win32 and private fake tools.
+    'import "node:child_process"; import "node:os"; import "node:path";',
+    'Object.defineProperty(process,"platform",{value:"win32"});',
+    `process.argv=[process.execPath,${JSON.stringify(cli)},"installer","--metadata-dir",${JSON.stringify(directory)}];`,
+    `await import(${JSON.stringify(new URL('../scripts/assemble-release.mjs', import.meta.url).href)});`,
+  ].join('\n'));
+  const exec = promisify(execFile);
+  const result = await exec(process.execPath, [entry], {
+    env: {...process.env, SystemRoot: systemRoot, ISCC_PATH: compiler, TMPDIR: temporary},
+    timeout: 10_000,
+  });
+  assert.match(result.stdout, /Built offline installer:/);
+  assert.doesNotMatch(result.stderr, /unsettled top-level await/);
+  assert.equal(await readFile(events, 'utf8'), 'extraction\ncompilation\n');
+  assert.equal(await readFile(path.join(directory, names.installer), 'utf8'), 'nonempty compiled setup fixture');
+  assert.deepEqual(await readdir(temporary), [], 'Private extracted payload must be cleaned up');
+  t.diagnostic('CLI child exited 0; extraction and compiler reached; setup output nonempty.');
 });
 
 test('installable Linux autoextractible: payload inclus et arguments espaces/Unicode conservés sans téléchargement', {

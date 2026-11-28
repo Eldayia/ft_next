@@ -7,6 +7,7 @@ import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
+import {extractPortable} from './portable-archive.mjs';
 
 const exec = promisify(execFile);
 export const PLATFORMS = ['linux-x64', 'win32-x64'];
@@ -196,7 +197,6 @@ export async function buildInstaller(directory) {
     await chmod(destination, 0o755);
   } else {
     check(process.env.ISCC_PATH && path.isAbsolute(process.env.ISCC_PATH), 'ISCC_PATH must identify the preinstalled Inno Setup compiler');
-    const {extractPortable} = await import('./smoke-release.mjs');
     const work = await mkdtemp(path.join(os.tmpdir(), 'ft next inno é '));
     try {
       const payload = await extractPortable({archive: path.join(directory, names.portable), destination: work, platform: meta.platform});
