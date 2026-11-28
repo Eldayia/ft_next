@@ -18,3 +18,14 @@ Le runner utilise Podman avec :
 Le code est monté en lecture seule dans le conteneur. Le runner ne possède aucun secret PostgreSQL.
 
 Les sorties sont plafonnées et les workspaces sont supprimés après chaque Run.
+
+## Runner v2 : entrées et options venant du contenu
+
+La logique de planification (arguments `cc`, contrôle des symboles, verdict d'un cas) est pure et vit dans `src/server/runner-plan.ts` ; `tests/content-solutions.test.ts` l'utilise avec le compilateur local pour que les deux chaînes ne divergent pas.
+
+- **stdin** : un cas peut fournir `stdin` (texte, 64 Kio max, validé). Il est écrit sur le stdin du processus `podman exec -i` ; sans `stdin`, le cas s'exécute sans `-i`. Il provient du contenu, jamais de l'apprenant, et ne donne aucun accès supplémentaire au conteneur.
+- **Flags d'édition de liens** (`linkFlags`) : liste blanche stricte, `-lm` et `-Wl,--wrap=` suivi de `malloc`, `free`, `read`, `calloc` ou `realloc`. Tout autre flag fait échouer la validation avant tout lancement. Ils sont placés après les sources, uniquement à l'édition de liens.
+- **Defines** (`defines`) : nom `[A-Z_][A-Z0-9_]*` (32 max), valeur `[A-Za-z0-9_]+` (32 max), passés en `-DNOM=valeur` à la compilation et à l'édition de liens, sans passage par un shell.
+- **Verdict** : code de sortie attendu (`exitCode`, 0 par défaut) ; stderr `'empty'` (défaut), `'any'` ou chaîne exacte ; comparaison `'exact'` ou `'sorted-lines'` (lignes triées, le saut de ligne final reste significatif).
+- **Contrôle `nm -u`** : la liste `allowedFunctions` est étendue par une table d'alias glibc/musl (`errno` → `__errno_location`, `fscanf` → `__isoc99_fscanf`/`__isoc23_fscanf`, `isspace` → `__ctype_b_loc`, etc.) ; le suffixe de version `@GLIBC_x` est ignoré. Les symboles hors liste restent refusés.
+- **Vérification de `--wrap`** : validé avec une compilation d'essai sur musl (image `localhost/ft-next-runner:1`, alpine/gcc) et sur glibc (hôte) : `-Wl,--wrap=malloc/free/read` + `-lm` se lient et les `__wrap_*` interceptent les appels de `user.o` (`__real_*` disponibles pour le harness).
