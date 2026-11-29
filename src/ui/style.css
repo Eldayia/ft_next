@@ -82,10 +82,22 @@ kbd{font-family:inherit;font-size:10px;line-height:1;padding:3px 5px;border:1px 
 .code-editor-loading{min-height:370px;padding:20px 15px;color:var(--muted);font-size:13px}
 .code-fallback{font-family:var(--editor-font,'Liberation Mono',monospace);font-size:var(--editor-size,14px);line-height:1.7;tab-size:4;min-height:370px;max-height:650px;resize:vertical;border:0;border-radius:0;background:var(--bg-inset);color:var(--text);padding:20px 15px;outline-offset:-2px;white-space:pre;overflow:auto}
 .editor-bar{align-items:center}
-.editor-bar .header-button{margin-left:auto;margin-right:12px;padding:5px 9px;font-size:12px}
+.editor-bar .editor-tools{margin-left:auto;margin-right:12px;display:flex;gap:6px}.editor-bar .editor-tools button{padding:5px 9px;font-size:12px}
 .editor-settings h3{margin:18px 0 8px;font-size:15px}
 .settings-grid{display:flex;flex-wrap:wrap;gap:12px 18px;margin:12px 0}
 .settings-grid label{display:flex;flex-direction:column;gap:5px;font-size:13px;color:var(--muted)}
 .settings-grid select,.settings-grid input{padding:8px 10px;border:1px solid var(--border-strong);border-radius:8px;background:var(--bg-inset);color:var(--text)}
 .editor-settings .check{display:flex;gap:9px;align-items:center;font-size:14px;margin:8px 0}
 .shortcuts h3{margin:0 0 10px;font-size:14px;color:var(--text-soft)}
+
+.ide-panel{border-bottom:1px solid var(--border);padding:14px 17px;background:var(--bg-soft);font-size:13px;display:flex;flex-direction:column;gap:10px}
+.ide-panel h3{margin:0;font-size:14px}
+.ide-panel p{margin:0}
+.ide-row{flex-wrap:wrap}
+.ide-row label,.ide-select,.ide-path,.ide-manual{display:flex;flex-direction:column;gap:5px;color:var(--muted)}
+.ide-panel input,.ide-panel select,.ide-settings select{padding:8px 10px;border:1px solid var(--border-strong);border-radius:8px;background:var(--bg-inset);color:var(--text)}
+.ide-panel .check{display:flex;flex-direction:row;gap:9px;align-items:center}
+.ide-banner{padding:9px 15px;background:var(--accent-soft);color:var(--accent-text);border-bottom:1px solid var(--accent-border);font-size:12px}
+.ide-example{overflow:auto;padding:10px;border-radius:8px;background:var(--bg-inset);font-size:12px}
+.ide-list{margin:8px 0;padding-left:18px;font-size:13px}
+.ide-settings h3{margin:18px 0 8px;font-size:15px}
