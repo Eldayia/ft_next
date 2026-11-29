@@ -19,7 +19,10 @@ export const errorInfo:Record<string,[string,string]>={
 const errorName=(type:string)=>errorInfo[type]?.[0]??type.replaceAll('_',' ');
 
 export function SessionIntro({kind,data,busy,action,onStart,onReview}:any){
+  const [profileId,setProfileId]=useState<string>(data.examProfile.id);
   const sim=kind==='simulation',
+    profile=sim?(data.examProfiles??[data.examProfile]).find((p:any)=>p.id===profileId)??data.examProfile:data.examProfile,
+    isDefault=profile.id===data.examProfile.id,
     previous=[...data.sessions].filter((s:any)=>s.kind===kind&&s.finishedAt).reverse(),
     // Vrais nombres d'exercices disponibles par niveau
     levelsCounts = data.catalog.reduce((acc:any, e:any) => {
@@ -35,20 +38,31 @@ export function SessionIntro({kind,data,busy,action,onStart,onReview}:any){
     <div className="recommendation">
       <span className="pill">
         {sim
-          ? `${Math.round(data.examProfile.durationSeconds/3600)}h · 5 niveaux · sans aide`
+          ? `${Math.round(profile.durationSeconds/3600)}h · ${profile.levels.length} niveaux · sans aide`
           : 'Mode Normal · avec aide'}
       </span>
       <h2>
         {sim
-          ? data.examProfile.title
+          ? profile.title
           : 'Un effort court, des bases plus sûres.'}
       </h2>
       <p>
         {sim
-          ? data.examProfile.description
+          ? profile.description
           : 'Les bases fragiles, les révisions dues et les automatismes à renforcer guident la sélection.'}
       </p>
-      {sim && (
+      {sim&&(data.examProfiles?.length??0)>1&&<div className="filters profile-picker" role="group" aria-label="Profil de simulation">
+        {data.examProfiles.map((p:any)=><button key={p.id} type="button" aria-pressed={p.id===profile.id} className={p.id===profile.id?'active':''} onClick={()=>setProfileId(p.id)}>{p.title}</button>)}
+      </div>}
+      {sim && !isDefault && (
+        <ul className="rules">
+          {profile.rules.map((r:string)=><li key={r}>{r}</li>)}
+          <li>Exercices actuels par niveau : {profile.levels.map((l:number)=>`N${l} (${data.catalog.filter((e:any)=>e.exam?.some((p:any)=>p.track===profile.track&&p.level===l&&p.pool==='current')).length})`).join(', ')}</li>
+          <li><strong>Périmètre C uniquement</strong> (pas de C++)</li>
+          <li>{profile.scoring}</li>
+        </ul>
+      )}
+      {sim && isDefault && (
         <ul className="rules">
           <li>3 heures, sans pause</li>
           <li>Un exercice par niveau (1 à 5), tiré au hasard</li>
@@ -69,7 +83,7 @@ export function SessionIntro({kind,data,busy,action,onStart,onReview}:any){
           : 'À chaque exercice, tu écris, testes et termines ta tentative. Un dépassement ne supprime pas ton travail. Le bilan distingue ce qui est fluide de ce qui reste à consolider.'}
       </p>
       <button className="primary" disabled={busy||data.attempts.some((a:any)=>a.status==='active')}
-        onClick={()=>action(async()=>{const d=await api('/sessions',{kind});onStart(d.session.id);})}>
+        onClick={()=>action(async()=>{const d=await api('/sessions',sim&&!isDefault?{kind,profileId:profile.id}:{kind});onStart(d.session.id);})}>
         {sim?'Commencer la simulation':'Lancer le Sprint'} →
       </button>
       {data.attempts.some((a:any)=>a.status==='active')&&<p className="footnote">Termine d\'abord ta tentative en cours.</p>}
@@ -95,6 +109,7 @@ export function SessionView({session:s,data,busy,action,refresh,Editor,onBack,on
       <button className="text-button back" onClick={onBack}>← Retour aux sessions</button>
       <p className="eyebrow">{sim?'LE CHRONO EST TERMINÉ':'UNE SÉQUENCE DE PLUS'}</p>
       <h1>{sim?'Bilan de simulation':'Bilan du Sprint'}</h1>
+      {sim&&<p className="pill session-profile">{(data.examProfiles??[]).find((p:any)=>p.id===(s.profileId??data.examProfile.id))?.title??data.examProfile.title}</p>}
       <div className="progress-summary">
         <div>
           <small>{sim?'Score du profil local':'Bases automatisées dans cette session'}</small>

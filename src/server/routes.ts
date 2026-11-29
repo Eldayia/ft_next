@@ -4,7 +4,7 @@ import {readState,mutate} from './store.js';
 import {exercises,exerciseById} from '../../content/exercises.js';
 import {skills} from '../../content/skills.js';
 import {startSession,nextSessionAttempt,finishSession,postMortem} from '../core/sessions.js';
-import {examProfile} from '../../content/exam-profiles.js';
+import {examProfile,examProfiles} from '../../content/exam-profiles.js';
 import {lessons,lessonForSkills} from '../../content/lessons.js';
 import {refresh,color,unlocked,hardEligible,isDue,isWeak,progress,startAttempt,finishAttempt,event,choose,iso} from '../core/engine.js';
 import {runCode,sourceHash} from './runner.js';
@@ -18,7 +18,7 @@ function attempt(s:LearnerState,id:string){const a=s.attempts.find(a=>a.id===id)
 function active(s:LearnerState,id:string){const a=attempt(s,id);if(a.status!=='active')throw fail('Cette tentative est terminée.');return a;}
 function cleanRun(r:any){return {...r,cases:r.cases.map((c:any)=>c.hidden?{name:'Test caché',hidden:true,passed:c.passed,exitCode:c.exitCode,error:c.error}:c)};}
 export function publicAttempt(s:LearnerState,a:Attempt){const simulation=s.sessions.find(x=>x.id===a.sessionId&&x.kind==='simulation'&&!x.finishedAt);const sealed=simulation||(a.mode==='timed_hard'&&a.status==='active');return {...a,runs:sealed?a.runs.map(r=>({id:r.id,at:r.at,received:true})):a.runs.map(cleanRun),correct:sealed?null:a.correct};}
-export function snapshot(s:LearnerState){const sim=s.sessions.find(x=>x.kind==='simulation'&&!x.finishedAt);const simIds=s.attempts.filter(a=>a.sessionId===sim?.id).map(a=>a.id);return {...s,recommendation:sim?null:s.recommendation,events:sim?s.events.filter(e=>!simIds.includes(e.data.attemptId as string)):s.events,examProfile,lessons:lessons.map(({sections,...l})=>({...l,sectionCount:sections.length,viewed:!!s.lessonsViewed[l.id]})),postMortems:s.sessions.filter(x=>x.finishedAt).map(x=>postMortem(s,x)),attempts:s.attempts.map(a=>publicAttempt(s,a)),progress:progress(s),skills:skills.map(x=>({...x,...s.mastery[x.id],color:color(s.mastery[x.id])})),catalog:exercises.map(({harness,solution,hints,testCases,...e})=>({...e,lessonId:lessonForSkills(e.skills)?.id,tests:testCases.filter(t=>!t.hidden),hiddenCount:testCases.filter(t=>t.hidden).length,unlocked:unlocked(s,exerciseById(e.id)),hardEligible:hardEligible(s,exerciseById(e.id)),due:isDue(s,exerciseById(e.id)),weak:isWeak(s,exerciseById(e.id)),color:color(s.mastery[e.skills[0]])})),serverNow:Date.now()};}
+export function snapshot(s:LearnerState){const sim=s.sessions.find(x=>x.kind==='simulation'&&!x.finishedAt);const simIds=s.attempts.filter(a=>a.sessionId===sim?.id).map(a=>a.id);return {...s,recommendation:sim?null:s.recommendation,events:sim?s.events.filter(e=>!simIds.includes(e.data.attemptId as string)):s.events,examProfile,examProfiles,lessons:lessons.map(({sections,...l})=>({...l,sectionCount:sections.length,viewed:!!s.lessonsViewed[l.id]})),postMortems:s.sessions.filter(x=>x.finishedAt).map(x=>postMortem(s,x)),attempts:s.attempts.map(a=>publicAttempt(s,a)),progress:progress(s),skills:skills.map(x=>({...x,...s.mastery[x.id],color:color(s.mastery[x.id])})),catalog:exercises.map(({harness,solution,hints,testCases,...e})=>({...e,lessonId:lessonForSkills(e.skills)?.id,tests:testCases.filter(t=>!t.hidden),hiddenCount:testCases.filter(t=>t.hidden).length,unlocked:unlocked(s,exerciseById(e.id)),hardEligible:hardEligible(s,exerciseById(e.id)),due:isDue(s,exerciseById(e.id)),weak:isWeak(s,exerciseById(e.id)),color:color(s.mastery[e.skills[0]])})),serverNow:Date.now()};}
 routes.get('/state',trackHandler(async(req,res)=>{res.json(snapshot(await readState(req.user!.id)));}));
 routes.post('/select',trackHandler(async(req,res)=>{const s=await readState(req.user!.id);noSimulation(s);res.json({exerciseId:choose(s,req.body.kind).id});}));
 routes.post('/attempts',trackHandler(async(req,res)=>{
@@ -44,7 +44,7 @@ routes.post('/attempts/:id/finish',trackHandler(async(req,res)=>{
 
 routes.post('/sessions',trackHandler(async(req,res)=>{
  if(!['sprint','simulation'].includes(req.body.kind))throw fail('Type de session invalide.');
- res.json(await mutate(req.user!.id,s=>({session:startSession(s,req.body.kind)})));
+ res.json(await mutate(req.user!.id,s=>({session:startSession(s,req.body.kind,Date.now(),Math.random,req.body.profileId===undefined?undefined:String(req.body.profileId))})));
 }));
 routes.post('/sessions/:id/next',trackHandler(async(req,res)=>{
  res.json(await mutate(req.user!.id,s=>{const session=s.sessions.find(x=>x.id===req.params.id);if(!session)throw fail('Session introuvable.',404);const a=nextSessionAttempt(s,session);return {attempt:a?publicAttempt(s,a):null};}));
