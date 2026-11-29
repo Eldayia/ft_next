@@ -32,6 +32,12 @@ test('carte de préparation : exercices et compteurs correspondent exactement au
   assert.equal(groupedUnique.size+exercises.filter(exercise=>exercise.available&&!groupedUnique.has(exercise.id)).length,exercises.filter(exercise=>exercise.available).length,'les exercices non classés restent dénombrables et accessibles');
 });
 
+test('carte de préparation : les axes Rank 03 regroupent leurs compétences',()=>{
+  const byId=new Map(examPrepAxes.map(axis=>[axis.id,axis]));
+  for(const id of ['exam.broken_gnl','exam.ft_scanf'])assert.ok(byId.get('stdin-io')?.skillIds.includes(id),id);
+  assert.ok(byId.get('backtracking')?.skillIds.includes('exam.permutations'));
+});
+
 test('workspace accepte les exports Ft_Next et legacy sans condition de prérequis pour les modes',()=>{
   const workspace=readFileSync(new URL('../src/ui/workspace.tsx',import.meta.url),'utf8');
   assert.match(workspace,/isSupportedBackupApp\(app:unknown\)\{return app==='Ft_Next'\|\|app==='next';\}/);

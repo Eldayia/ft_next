@@ -48,8 +48,8 @@ export function startAttempt(s:LearnerState,e:Exercise,mode:Mode,sessionId:strin
   if(!e.available)throw new Error('Exercice prévu, pas encore disponible.');
  const a:Attempt={id:randomUUID(),exerciseId:e.id,exerciseVersion:e.version,mode,startedAt:iso(now),finishedAt:null,durationSeconds:0,timeTargetSeconds:mode==='free'?null:mode==='timed_hard'?e.hardTimeTarget:mode==='simulation'?null:e.normalTimeTarget,withinTargetTime:null,timerExpired:false,code:e.starter,helpLevel:0,firstHelpAt:null,runs:[],correct:null,status:'active',sessionId,applied:false};s.attempts.push(a);event(s,'attempt_started',{attemptId:a.id,exerciseId:e.id,mode},now);return a;
 }
-export function classify(compile:string,code:number,actual:string,expected:string,hidden=false):ErrorType|null{
- if(compile)return /conflicting types|conflicting type|prototype/i.test(compile)?'prototype_error':'compile_error';if(code===124||code===137)return 'timeout';if(code===139)return 'segfault';if(code!==0)return 'runtime_error';if(actual===expected)return null;if(actual.trim()===expected.trim())return 'formatting_error';return hidden?'edge_case':'wrong_output';
+export function classify(compile:string,code:number,actual:string,expected:string,hidden=false,expectedCode=0):ErrorType|null{
+ if(compile)return /conflicting types|conflicting type|prototype/i.test(compile)?'prototype_error':'compile_error';if(code===124||code===137)return 'timeout';if(code===139)return 'segfault';if(code!==expectedCode)return 'runtime_error';if(actual===expected)return null;if(actual.trim()===expected.trim())return 'formatting_error';return hidden?'edge_case':'wrong_output';
 }
 export function finishAttempt(s:LearnerState,a:Attempt,now=Date.now(),defer=false){
  if(a.status==='finished')return a;if(a.running)throw new Error('Attends la fin de la compilation.');

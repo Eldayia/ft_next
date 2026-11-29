@@ -40,7 +40,7 @@ test('tous les exercices sont implémentés et activés',()=>{
   for(const exercise of exercises){
     assert.equal(exercise.available,true,exercise.id+' doit être disponible');
     assert.ok(exercise.statement.length>20,exercise.id+': énoncé incomplet');
-    assert.ok(exercise.prototype.length>0,exercise.id+': prototype manquant');
+    assert.ok(exercise.kind==='program'||exercise.prototype.length>0,exercise.id+': prototype manquant');
     assert.ok(exercise.starter.length>0,exercise.id+': starter manquant');
     assert.ok(exercise.testCases.length>0,exercise.id+': tests manquants');
     assert.ok(exercise.testCases.some(x=>!x.hidden),exercise.id+': aucun test visible');
