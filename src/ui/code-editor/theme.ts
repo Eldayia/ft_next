@@ -4,7 +4,7 @@ import {tags as t} from '@lezer/highlight';
 
 // Aucune couleur littérale : tout vient des jetons de themes.css, donc le changement de thème n'a rien à reconstruire.
 export const editorTheme=(dark:boolean)=>EditorView.theme({
-  '&':{color:'var(--text)',backgroundColor:'var(--bg-inset)',fontSize:'var(--editor-size,14px)',height:'100%'},
+  '&':{color:'var(--text)',backgroundColor:'var(--bg-inset)',fontSize:'var(--editor-size,14px)'},
   '&.cm-focused':{outline:'2px solid var(--accent)',outlineOffset:'-2px'},
   '.cm-scroller':{fontFamily:'var(--editor-font,monospace)',lineHeight:'1.7',overflow:'auto'},
   '.cm-content':{caretColor:'var(--caret)',padding:'16px 0'},

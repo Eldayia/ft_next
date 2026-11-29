@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {launchBrowser} from './browser.js';
+import {launchBrowser,readCode} from './browser.js';
 import {startTestServer} from './test-server.js';
 
 const username='qa-theme-'+randomUUID().slice(0,8);
@@ -102,7 +102,7 @@ try{
   await page.getByRole('heading',{name:'ft_putnbr',exact:true}).waitFor();
   await page.goForward();
   await editor.waitFor();
-  assert.equal(await editor.inputValue(),typed);
+  assert.equal(await readCode(editor),typed);
   await page.getByText('Sauvegardé',{exact:true}).first().waitFor();
   const draft=async()=>(await page.evaluate(async()=>fetch('/api/state').then(r=>r.json()))).attempts.find((a:any)=>a.status==='active').code;
   assert.equal(await draft(),typed);

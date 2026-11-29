@@ -1,5 +1,5 @@
 import {existsSync} from 'node:fs';
-import {chromium, type BrowserContext} from '@playwright/test';
+import {chromium, type BrowserContext, type Locator} from '@playwright/test';
 
 const browserCandidates=[
   process.env.NEXT_E2E_BROWSER,
@@ -35,4 +35,9 @@ export function launchPersistentBrowser(userDataDir:string):Promise<BrowserConte
     );
   }
   return chromium.launchPersistentContext(userDataDir,{executablePath,headless:true});
+}
+
+// Contenu d'un éditeur CodeMirror (locator posé sur `.cm-content`) : les lignes sont toutes rendues pour les petits documents.
+export function readCode(editor:Locator):Promise<string>{
+  return editor.evaluate(element=>[...element.querySelectorAll('.cm-line')].map(line=>line.textContent??'').join('\n'));
 }
