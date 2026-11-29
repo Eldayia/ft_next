@@ -41,3 +41,22 @@ test('Rank 03 (lot C1) : placements des sujets réalisables avec le runner actue
   }
   for(const id of ['ft_printf','get_next_line'])assert.ok(!exercises.some(e=>e.id===id),id+' est un projet du cursus, pas un sujet d’examen');
 });
+
+test('Rank 02 : les 57 sujets du pool actuel ont un placement rank02 current au bon niveau',()=>{
+  const levels:Record<number,string[]>={
+    1:['first_word','fizzbuzz','ft_putstr','ft_strcpy','ft_strlen','ft_swap','repeat_alpha','rev_print','rot_13','rotone','search_and_replace','ulstr'],
+    2:['alpha_mirror','camel_to_snake','do_op','ft_atoi','ft_strcmp','ft_strcspn','ft_strdup','ft_strpbrk','ft_strrev','ft_strspn','inter','is_power_of_2','last_word','max','print_bits','reverse_bits','snake_to_camel','swap_bits','union','wdmatch'],
+    3:['add_prime_sum','epur_str','expand_str','ft_atoi_base','ft_list_size','ft_range','ft_rrange','hidenp','lcm','paramsum','pgcd','print_hex','rstr_capitalizer','str_capitalizer','tab_mult'],
+    4:['flood_fill','fprime','ft_itoa','ft_list_foreach','ft_list_remove_if','ft_split','rev_wstr','rostring','sort_int_tab','sort_list']
+  };
+  const all=Object.values(levels).flat();
+  assert.equal(all.length,57);
+  assert.equal(new Set(all).size,57);
+  for(const [level,ids] of Object.entries(levels))for(const id of ids){
+    const e=exercises.find(item=>item.id===id);
+    assert.ok(e,'sujet Rank 02 manquant : '+id);
+    assert.ok(e.exam?.some(p=>p.track==='rank02'&&p.pool==='current'&&p.level===Number(level)),id+' : niveau '+level);
+  }
+  const current=exercises.filter(e=>e.exam?.some(p=>p.track==='rank02'&&p.pool==='current'));
+  assert.deepEqual(current.map(e=>e.id).sort(),[...all].sort());
+});

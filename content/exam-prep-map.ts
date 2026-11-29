@@ -14,7 +14,7 @@ export const examPrepAxes:ExamPrepAxis[]=[
     id:'text-parsing',
     title:'Chaînes, arguments et parsing',
     description:'Parcourir et transformer du texte, traiter argc/argv et les séparateurs.',
-    skillIds:['strings','argv','first_word','inter','union','exam.epur_str','exam.rstr_capitalizer','exam.expand_str','exam.str_capitalizer','exam.rev_wstr','exam.rostring','exam.last_word','exam.hidenp','exam.search_and_replace','exam.ulstr','exam.rot_13','exam.rotone','exam.rev_print','exam.ft_strcmp','exam.ft_strrev','exam.alpha_mirror'],
+    skillIds:['strings','argv','first_word','inter','union','exam.epur_str','exam.rstr_capitalizer','exam.expand_str','exam.str_capitalizer','exam.rev_wstr','exam.rostring','exam.last_word','exam.hidenp','exam.search_and_replace','exam.ulstr','exam.rot_13','exam.rotone','exam.rev_print','exam.ft_strcmp','exam.ft_strrev','exam.alpha_mirror','exam.ft_strcspn','exam.ft_strspn','exam.ft_strpbrk','exam.camel_to_snake','exam.snake_to_camel'],
   },
   {
     id:'allocation-memory',
