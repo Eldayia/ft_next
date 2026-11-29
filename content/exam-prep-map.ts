@@ -46,6 +46,12 @@ export const examPrepAxes:ExamPrepAxis[]=[
     description:'Construire des solutions par choix, exploration et annulation.',
     skillIds:['exam.permutations','exam.n_queens','exam.powerset','exam.rip','exam.tsp'],
   },
+  {
+    id:'rank04-process',
+    title:'Processus, tubes et analyseurs',
+    description:'Créer des processus, relier des tubes, attendre les fils et écrire de petits analyseurs récursifs.',
+    skillIds:['exam.ft_popen','exam.picoshell','exam.sandbox','exam.argo','exam.vbc','exam.microshell'],
+  },
 ];
 
 export type ExamPrepGroup={

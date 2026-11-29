@@ -60,3 +60,16 @@ test('Rank 02 : les 57 sujets du pool actuel ont un placement rank02 current au 
   const current=exercises.filter(e=>e.exam?.some(p=>p.track==='rank02'&&p.pool==='current'));
   assert.deepEqual(current.map(e=>e.id).sort(),[...all].sort());
 });
+
+test('Rank 04 (lot F) : placements des sujets de processus et d’analyse',()=>{
+  const expected:Record<string,{level:number;pool:'current'|'legacy'}>={ft_popen:{level:1,pool:'current'},picoshell:{level:1,pool:'current'},sandbox:{level:1,pool:'current'},argo:{level:2,pool:'current'},vbc:{level:2,pool:'current'},microshell:{level:1,pool:'legacy'}};
+  for(const [id,p] of Object.entries(expected)){
+    const e=exercises.find(item=>item.id===id);
+    assert.ok(e,id);
+    assert.deepEqual(e.exam,[{track:'rank04',...p}],id);
+    assert.ok(e.testCases.some(t=>t.hidden)&&e.testCases.some(t=>!t.hidden),id+' : tests visibles et cachés');
+    assert.equal(e.hints.length,4,id);
+  }
+  for(const id of ['ft_popen','picoshell','sandbox','argo'])assert.equal(exerciseKind(exercises.find(e=>e.id===id)!),'function',id);
+  for(const id of ['vbc','microshell'])assert.equal(exerciseKind(exercises.find(e=>e.id===id)!),'program',id);
+});
