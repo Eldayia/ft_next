@@ -26,6 +26,8 @@
   - [Release Linux ou Windows](#release-linux-ou-windows)
   - [Depuis les sources](#depuis-les-sources)
 - [Utilisation](#utilisation)
+  - [Éditeur de code](#éditeur-de-code)
+  - [IDE externe](#ide-externe)
 - [Architecture rapide](#architecture-rapide)
 - [Tests](#tests)
 - [Releases et mises à jour](#releases-et-mises-à-jour)
@@ -43,12 +45,14 @@ Ft_Next est une application locale d'entraînement au C. Elle propose des exerci
 ## Fonctionnalités
 
 - **95 exercices C** du catalogue (Piscine, Rank 02, Rank 03, Rank 04, historique et fondamentaux), tous accessibles en modes **Libre**, **Normal** et **Hard**, sans prérequis. Les suggestions d'exercices préparatoires restent facultatives.
-- **Atelier de code** avec brouillon persistant, compilation et tests isolés. Le runner détecte la réussite, une mauvaise sortie, une erreur de compilation, un timeout et l'usage de fonctions interdites.
+- **Atelier de code** avec brouillon persistant, éditeur CodeMirror 6 (Standard, Vim ou Emacs), compilation et tests isolés. Le runner détecte la réussite, une mauvaise sortie, une erreur de compilation, un timeout et l'usage de fonctions interdites.
+- **IDE externe** : travaille un exercice dans ton propre éditeur, Ft_Next compile ce que tu enregistres. Détails dans [Utilisation](#ide-externe).
+- **Banque d'examens rangée par parcours et niveau** : Piscine, Rank 02 (niveaux 1 à 4), Rank 03 et Rank 04 (niveaux 1 et 2), Historique et Fondamentaux. Les projets du tronc commun `ft_printf` et `get_next_line` ne sont pas proposés. Détail dans [docs/PUBLIC_COVERAGE.md](docs/PUBLIC_COVERAGE.md).
 - **26 leçons** pilotées par données : code à gauche, explication à droite. Une leçon peut être relue sans augmenter la maîtrise.
 - **Sprint chronométré** d'environ 20 minutes (3 à 6 exercices) avec bilan de session.
 - **Recommandations explicables** à partir d'un graphe de compétences (101 compétences suivies).
 - **Date d'examen facultative** : compte à rebours sur l'accueil et recommandations renforcées sur les 30 derniers jours.
-- **Examen blanc** : profil générique (5 niveaux, 3 heures) et profils **Rank 02**, **Rank 03** et **Rank 04**, avec un sujet tiré au hasard par niveau parmi les sujets actuels du rang.
+- **Examen blanc** : profil générique (5 niveaux, 3 heures) et profils **Rank 02** (4 niveaux, 2 heures), **Rank 03** et **Rank 04** (2 niveaux, 3 heures chacun), avec un sujet tiré au hasard par niveau parmi les sujets actuels du rang.
 - **Export et import** de la progression depuis **Compte et réglages**.
 
 > [!NOTE]
@@ -124,9 +128,48 @@ FT_NEXT_PORT=4400 npm start
 
 **Navigation.** Chaque écran a son adresse (`#/apprendre/entrainement`, `#/simuler`, etc.) : le bouton Retour du navigateur, le rechargement et le fil d'Ariane fonctionnent.
 
-**Raccourcis clavier.** `Alt+1` à `Alt+5` : Maintenant, Apprendre, Simuler, Progrès, Compte. `/` : rechercher un exercice. `?` : aide. `Alt+U` : aller à la mise à jour. `Échap` : revenir depuis une fiche ou une leçon. Ils sont inactifs dans un champ de saisie, pendant une session et pendant une mise à jour.
+**Raccourcis clavier.** `Alt+1` à `Alt+5` : Maintenant, Apprendre, Simuler, Progrès, Compte. `/` : rechercher un exercice. `?` : aide (la liste complète s'y trouve). `Alt+U` : aller à la mise à jour. `Échap` : revenir depuis une fiche ou une leçon. Ils sont inactifs dans un champ de saisie, dans l'éditeur de code, pendant une session et pendant une mise à jour.
 
 **Sauvegarde.** Dans **Compte et réglages**, **Exporter ma progression** enregistre ton parcours dans un fichier `.json`, et **Importer une sauvegarde** le restaure (sur le même ordinateur ou un autre), en remplaçant la progression du blaze connecté. Exporte avant de réinstaller Podman ou de changer d'ordinateur.
+
+### Éditeur de code
+
+L'atelier utilise **CodeMirror 6** en langage C. Il n'y a ni vérification de syntaxe ni infobulle : le compilateur reste la seule source de retour.
+
+| Action | Effet |
+| --- | --- |
+| `Tab` | Insère une tabulation (largeur 4). Sur une sélection, indente les lignes. |
+| `Maj` + `Tab` | Désindente la sélection. |
+| `Ctrl` + `Entrée` | Compile et teste. |
+| `Ctrl` + `F` | Ouvre la recherche dans le code. |
+| `Ctrl` + `Alt` + `H` | Insère l'en-tête 42, ou met à jour sa ligne `Updated:` s'il existe déjà. |
+| `:w` / `:make` (mode Vim) | Enregistre le brouillon / compile et teste. |
+
+- **Raccourcis** au choix dans **Compte et réglages** → **Éditeur** : Standard (défaut), **Vim** ou **Emacs**.
+- **En-tête 42** : login et e-mail se règlent au même endroit. Sans login, Ft_Next écrit `marvin` et `marvin@42.fr`.
+- **Police** : monospace du système (défaut), Liberation Mono, DejaVu Sans Mono, Consolas ou Menlo. Taille de 12 à 22 px (14 px par défaut).
+- **Autres réglages** : retour à la ligne (désactivé par défaut), fermeture automatique des parenthèses, accolades et guillemets (activée par défaut), complétion des mots-clés C et des fonctions autorisées (désactivée par défaut). Ils sont mémorisés dans ce navigateur.
+- **Hard et simulation** : la fermeture automatique et la complétion sont toujours désactivées, quel que soit le réglage.
+- L'éditeur est en lecture seule pendant une action en cours (compilation, fin de tentative) et en mode IDE externe.
+
+### IDE externe
+
+**Ouvrir dans mon IDE** (atelier, au-dessus du code) fait travailler l'exercice dans ton éditeur. Ft_Next écrit le fichier dans `~/ft_next_rendu/` (`%USERPROFILE%\ft_next_rendu\` sous Windows), dans un dossier propre à ta tentative. En mode IDE, le fichier sur disque fait foi : Ft_Next relit le code toutes les 2 secondes, l'éditeur intégré passe en lecture seule et **Compiler et tester** utilise le disque.
+
+- **Éditeurs proposés** : VS Code, VSCodium, CLion, Zed, Sublime Text et gVim (fenêtres), Neovim, Vim et Emacs (dans un terminal), ainsi que « Ouvrir le dossier ». Un éditeur absent apparaît comme indisponible. Le préféré se choisit dans **Compte et réglages** → **IDE externe**, où l'on voit aussi les éditeurs détectés.
+- **Ouverture automatique** : si cette option est cochée, un exercice neuf s'ouvre dans l'éditeur préféré dans les 15 secondes suivant son démarrage, avant toute compilation.
+- **Commande personnalisée** : seul le fichier `.local/editor.json` (dans le dossier d'installation) la définit, jamais l'interface ni l'API. Il doit être non modifiable par le groupe ou les autres (`chmod 600`). Exemple, tel qu'affiché par l'application :
+
+```json
+{"version":1,"custom":{"label":"Mon éditeur","argv":["/usr/bin/mon-editeur","{file}"],"terminal":false}}
+```
+
+- **Conflit** : si un autre fichier existe déjà à cet endroit, Ft_Next propose de garder le fichier du disque ou la version de l'application. Rien n'est supprimé : la version écartée est sauvegardée dans un fichier `.bak` du même dossier.
+- **Fichiers bonus** : en Libre et Normal, `Makefile`, `main.c` (squelette sans cas cachés), `prototype.h` et `README.txt`. Dans tous les modes, `subject.txt`. En Hard et en simulation, seul le rendu est créé, avec `subject.txt`.
+- **Nettoyage** : **Compte et réglages** → **IDE externe** → **Nettoyer les dossiers terminés** supprime les dossiers des tentatives terminées, sauf les fichiers que tu as modifiés ou ajoutés.
+- En Hard et en simulation, désactive l'autocomplétion et l'assistant IA de ton IDE : ils n'existent pas à l'examen.
+
+Ft_Next n'a pas de mot de passe : sur un ordinateur partagé, lis les limites avant usage. Le détail du cycle de vie, de la sécurité du lancement et des scénarios de test est dans [docs/EXTERNAL_IDE.md](docs/EXTERNAL_IDE.md).
 
 ## Architecture rapide
 

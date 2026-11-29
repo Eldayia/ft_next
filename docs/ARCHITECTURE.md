@@ -22,6 +22,16 @@ Les pages Maintenant, Apprendre, Simuler et Progrès ne recalculent jamais leur 
 
 PostgreSQL et l'API écoutent uniquement sur localhost. Le runner n'a aucun credential de base de données.
 
+## Éditeur de code
+
+- `src/ui/code-editor.tsx` : composant React. Il charge `src/ui/code-editor/setup.ts` par import dynamique et affiche une zone de texte de repli si ce chargement échoue (Tab et Ctrl+Entrée restent disponibles).
+- `src/ui/code-editor/setup.ts` : extensions CodeMirror 6 (langage `cpp`, tabulations, recherche, historique, en-tête 42, Mod-Enter). Les modes Vim (`vim.ts`) et Emacs (`emacs.ts`) sont chargés à la demande.
+- `src/ui/code-editor/policy.ts` : `editorFeatures(mode, prefs)` désactive la fermeture automatique et la complétion en Hard et en simulation.
+- `src/ui/code-editor/header42.ts` : génération et mise à jour de l'en-tête 42, sans dépendance au DOM.
+- `src/ui/editor-prefs.ts` : préférences stockées dans `localStorage` (clé `ft-next:editor`), lecture défensive et abonnement par `useSyncExternalStore`.
+
+Les réglages de l'éditeur restent dans le navigateur : ils ne sont jamais envoyés à l'API.
+
 ## IDE externe
 
 Le mode IDE (voir `docs/EXTERNAL_IDE.md`) ajoute deux modules serveur sans dépendance à la base :

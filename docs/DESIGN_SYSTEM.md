@@ -24,6 +24,8 @@ Le choix (un id ou `system`, qui prend Mocha ou Latte selon `prefers-color-schem
 
 `--bg`, `--bg-soft` (barre latérale, en-tête, barre d'éditeur), `--bg-inset` (champs, code, éditeur), `--surface` (cartes), `--raised` / `--raised-hover`, `--border` / `--border-strong`, `--text`, `--text-soft`, `--muted`, `--subtle`, `--faint`, `--accent`, `--accent-text`, `--on-accent`, `--success` / `--danger` / `--warning` (remplissages, points) et `--success-text` / `--danger-text` / `--warning-text` (texte), `--code-accent`, `--code-error`, `--caret`, `--selection`, `--shadow`, `--scrim`.
 
+L'éditeur de code (`src/ui/code-editor/theme.ts`) utilise `--caret`, `--selection` et les jetons de coloration `--syntax-keyword`, `--syntax-type`, `--syntax-string`, `--syntax-number`, `--syntax-comment`, `--syntax-function`, `--syntax-preproc`, `--syntax-operator`. Sa taille et sa police viennent des variables `--editor-size` et `--editor-font` posées par `src/ui/code-editor.tsx`.
+
 Règles :
 - `style.css` ne contient aucune couleur en dur ; tout passe par ces jetons (vérifié par `tests/theme.test.ts`).
 - Les couleurs vives brutes de Latte (vert, pêche, jaune) ne sont jamais utilisées comme texte : on utilise les variantes `*-text`.
