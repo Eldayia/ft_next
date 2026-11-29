@@ -67,7 +67,7 @@ export type WorkspaceCleanup={scanned:number;removed:string[];kept:{path:string;
 export const workspaceConflict=(error:unknown):WorkspaceConflict|null=>(error as {data?:{code?:string;conflict?:WorkspaceConflict}})?.data?.code==='WORKSPACE_CONFLICT'?(error as {data:{conflict:WorkspaceConflict}}).data.conflict:null;
 export const editors=():Promise<EditorsResponse>=>api('/editors');
 export const workspaceGet=(attemptId:string):Promise<WorkspaceView>=>api(`/attempts/${encodeURIComponent(attemptId)}/workspace`);
-export const workspaceEnable=(attemptId:string,body:{code?:string;resolve?:WorkspaceResolve}={}):Promise<{attempt:any;workspace:WorkspaceView}>=>api(`/attempts/${encodeURIComponent(attemptId)}/workspace`,{mode:'ide',...body});
+export const workspaceEnable=(attemptId:string,body:{code?:string;resolve?:WorkspaceResolve}={}):Promise<{attempt:any;workspace:WorkspaceView;backup?:string|null;warnings?:string[]}>=>api(`/attempts/${encodeURIComponent(attemptId)}/workspace`,{mode:'ide',...body});
 export const workspaceDisable=(attemptId:string,body:{force?:boolean}={}):Promise<{attempt:any;workspace:WorkspaceView}>=>api(`/attempts/${encodeURIComponent(attemptId)}/workspace`,{mode:'app',...body});
 export const workspaceSync=(attemptId:string,options?:{updateFlush?:boolean}):Promise<WorkspaceSync>=>api(`/attempts/${encodeURIComponent(attemptId)}/workspace/sync`,{},options);
 export const workspaceOpen=(attemptId:string,editor:EditorId):Promise<{opened:true;editor:EditorId}>=>api(`/attempts/${encodeURIComponent(attemptId)}/workspace/open`,{editor});

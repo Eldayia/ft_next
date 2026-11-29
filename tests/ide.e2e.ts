@@ -18,7 +18,8 @@ try{
   assert.ok(server.workspaceDir.startsWith(os.tmpdir()),'les rendus de test doivent rester hors du vrai dossier personnel');
   writeFileSync(server.editorConfig,JSON.stringify({version:1,custom:{label:'Faux éditeur',argv:[process.execPath,fixture,'{file}'],terminal:false}}),{mode:0o600});
   browser=await launchBrowser();
-  const page=await browser.newPage({viewport:{width:1440,height:1000}});
+  const context=await browser.newContext({viewport:{width:1440,height:1000}});
+  const page=await context.newPage();
   page.on('pageerror',error=>errors.push(error.message));
   const editor=page.getByLabel('Code C',{exact:true});
   const state=()=>page.evaluate(async()=>fetch('/api/state').then(r=>r.json())) as Promise<any>;
@@ -105,7 +106,7 @@ try{
   assert.match((await active()).code,/\/\* app \*\//);
 
   // Deux onglets : l'onglet B active le mode IDE, A l'apprend à sa première sauvegarde, puis B quitte le mode IDE.
-  const tabB=await page.context().newPage();
+  const tabB=await context.newPage();
   tabB.on('pageerror',error=>errors.push(error.message));
   await tabB.goto(page.url());
   const editorB=tabB.getByLabel('Code C',{exact:true});

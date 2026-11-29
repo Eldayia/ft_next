@@ -144,7 +144,11 @@ function Editor({attempt:a,exercise:e,serverNow,busy,action,refresh,onBack,onNex
     if(r.mode==='app'){ideRef.current=false;setIde(false);setIdePanel(false);setIdeNotice('Le mode IDE a été désactivé depuis un autre onglet.');setSave('Sauvegardé');void refresh?.();return;}
     if(r.changed)setSave('Synchronisé depuis le fichier');
     setIdeError(r.missing?'Le fichier est introuvable sur le disque. Réenregistre-le dans ton éditeur ou reviens à l’éditeur intégré.':'');setIdeForceable(false);
-   }catch(err:any){setIdeError(err.message);setIdeForceable(true);if(options.strict)throw err;}
+   }catch(err:any){
+    // Limiteur serveur (429) : le prochain tour de poll réessaie, sans message.
+    if(err?.status===429&&!options.strict)return;
+    setIdeError(err.message);setIdeForceable(true);if(options.strict)throw err;
+   }
    finally{if(syncing.current===job)syncing.current=null;}
   })();
   syncing.current=job;return job;
@@ -193,7 +197,7 @@ function Editor({attempt:a,exercise:e,serverNow,busy,action,refresh,onBack,onNex
   await flush();
   try{
    const d=await workspaceEnable(a.id,{code:latest.current,resolve});
-   applyIdeCode(d.attempt.code);ideRef.current=true;setIde(true);setIdePanel(true);const warnings:unknown=(d as any).warnings??(d.workspace as any)?.warnings;setIdeNotice(Array.isArray(warnings)?warnings.filter(w=>typeof w==='string').join(' '):'');
+   applyIdeCode(d.attempt.code);ideRef.current=true;setIde(true);setIdePanel(true);const notes=[...(d.warnings??[]).filter(w=>typeof w==='string'),...(d.backup?['Une sauvegarde de l’autre version a été créée : '+d.backup]:[])];setIdeNotice(notes.join(' '));
    const target=openAfter.current;openAfter.current=null;
    if(target)await workspaceOpen(a.id,target).catch((err:any)=>setIdeError(err.message));
   }catch(err:any){const found=workspaceConflict(err);if(found){setConflict(found);return;}openAfter.current=null;throw err;}
