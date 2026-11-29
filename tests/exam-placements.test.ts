@@ -73,3 +73,29 @@ test('Rank 04 (lot F) : placements des sujets de processus et d’analyse',()=>{
   for(const id of ['ft_popen','picoshell','sandbox','argo'])assert.equal(exerciseKind(exercises.find(e=>e.id===id)!),'function',id);
   for(const id of ['vbc','microshell'])assert.equal(exerciseKind(exercises.find(e=>e.id===id)!),'program',id);
 });
+
+test('Rank 04 : fonctions autorisées et prototypes du sujet réel',()=>{
+  const get=(id:string)=>exercises.find(e=>e.id===id)!;
+  assert.deepEqual([...get('ft_popen').allowedFunctions].sort(),['close','dup2','execvp','exit','fork','pipe']);
+  assert.deepEqual([...get('picoshell').allowedFunctions].sort(),['close','dup2','execvp','exit','fork','pipe','wait']);
+  assert.ok(get('sandbox').allowedFunctions.includes('strsignal')&&!get('sandbox').allowedFunctions.includes('_exit'));
+  assert.ok(get('microshell').allowedFunctions.includes('execve')&&!get('microshell').allowedFunctions.includes('execvp'));
+  assert.ok(get('microshell').prototype.includes('char **envp'));
+  assert.ok(get('argo').prototype.includes('int\targo(json *dst, FILE *stream);'));
+  assert.ok(!get('vbc').allowedFunctions.includes('exit'));
+});
+
+test('Rank 03 : fonctions autorisées réelles, harnesses de lecture/mémoire et tests de sujet',()=>{
+  const get=(id:string)=>packExercises.find(e=>e.id===id)!;
+  assert.deepEqual([...get('filter').allowedFunctions].sort(),['calloc','free','malloc','perror','printf','read','realloc','strlen']);
+  assert.ok(get('filter').linkFlags?.includes('-Wl,--wrap=read')&&get('filter').harness.includes('__wrap_read'));
+  assert.deepEqual([...get('n_queens').allowedFunctions].sort(),['atoi','fprintf','write']);
+  assert.ok(get('n_queens').testCases.every(t=>t.compare==='sorted-lines'||t.expected===''));
+  assert.deepEqual([...get('rip').allowedFunctions].sort(),['puts','write']);
+  assert.ok(get('powerset').allowedFunctions.includes('malloc')&&get('tsp').allowedFunctions.includes('sqrtf')&&!get('tsp').allowedFunctions.includes('printf'));
+  assert.ok(get('tsp').testCases.every(t=>!t.stdin||/^(-?[\d.]+, -?[\d.]+\n?)+$/.test(t.stdin)));
+  const gnl=get('broken_gnl');
+  assert.ok(['-Wl,--wrap=malloc','-Wl,--wrap=free'].every(f=>gnl.linkFlags?.includes(f)));
+  assert.ok(gnl.harness.includes('__wrap_malloc')&&gnl.harness.includes('__wrap_free'));
+  assert.equal(gnl.defines?.BUFFER_SIZE,'3');
+});

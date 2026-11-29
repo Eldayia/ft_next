@@ -11,7 +11,7 @@ const specs:PublicExamSpec[]=[
   spec('permutations','Récursivité',['strings','argv'])
 ];
 const tc=(items:[string,string[],string,boolean?][]):TestCase[]=>items.map(([name,args,expected,hidden=false])=>({name,args,expected,hidden}));
-type Raw=Pick<Exercise,'id'|'statement'|'prototype'|'starter'|'allowedFunctions'|'testCases'|'harness'|'hints'|'solution'>&{expectedFiles?:string[]};
+type Raw=Pick<Exercise,'id'|'statement'|'prototype'|'starter'|'allowedFunctions'|'testCases'|'harness'|'hints'|'solution'>&{expectedFiles?:string[];linkFlags?:string[];defines?:Record<string,string>};
 function build(raw:Raw):Exercise{
   const s=specs.find(item=>item.id===raw.id)!;
   return {...raw,slug:raw.id,title:s.title,category:s.category,difficulty:s.difficulty,estimatedMinutes:Math.max(5,s.difficulty*6),skills:[s.skillId],prerequisites:[...s.prerequisites],expectedFiles:raw.expectedFiles??[raw.id+'.c'],normalTimeTarget:s.difficulty*360,hardTimeTarget:s.difficulty*210,sourceType:'original',source,license:'CC0-1.0 pour le texte, les tests et la solution Ft_Next.',examRelevance:s.importance,version:1,available:true};
@@ -23,7 +23,141 @@ const gnlHarness=String.raw`#include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
-char *get_next_line(int fd);
+#define GUARD 16
+#define SLOTS 4096
+#define PAD 0xA5
+#define FRESH 0x5A
+
+typedef struct s_slot
+{
+	unsigned char	*ptr;
+	size_t			size;
+}	t_slot;
+
+static t_slot	g_slots[SLOTS];
+
+void	*__real_malloc(size_t size);
+void	__real_free(void *ptr);
+ssize_t	__real_read(int fd, void *buf, size_t count);
+char	*get_next_line(int fd);
+
+static void	die(const char *msg)
+{
+	fputs(msg, stdout);
+	fflush(stdout);
+	_exit(3);
+}
+
+static t_slot	*find_slot(const void *ptr)
+{
+	int	i;
+
+	i = 0;
+	while (i < SLOTS)
+	{
+		if (g_slots[i].ptr == ptr)
+			return (&g_slots[i]);
+		i++;
+	}
+	return (NULL);
+}
+
+static t_slot	*find_owner(const void *ptr)
+{
+	int	i;
+
+	i = 0;
+	while (i < SLOTS)
+	{
+		if (g_slots[i].ptr && (const unsigned char *)ptr >= g_slots[i].ptr
+			&& (const unsigned char *)ptr <= g_slots[i].ptr + g_slots[i].size)
+			return (&g_slots[i]);
+		i++;
+	}
+	return (NULL);
+}
+
+static void	check_slot(const t_slot *slot)
+{
+	int	i;
+
+	i = 0;
+	while (i < GUARD)
+	{
+		if (slot->ptr[i - GUARD] != PAD || slot->ptr[slot->size + i] != PAD)
+			die("ECRITURE HORS DE LA ZONE ALLOUEE\n");
+		i++;
+	}
+}
+
+static void	check_all(void)
+{
+	int	i;
+
+	i = 0;
+	while (i < SLOTS)
+	{
+		if (g_slots[i].ptr)
+			check_slot(&g_slots[i]);
+		i++;
+	}
+}
+
+void	*__wrap_malloc(size_t size)
+{
+	unsigned char	*base;
+	t_slot			*slot;
+
+	slot = find_slot(NULL);
+	if (slot == NULL)
+		return (__real_malloc(size));
+	base = __real_malloc(size + 2 * GUARD);
+	if (base == NULL)
+		return (NULL);
+	memset(base, PAD, GUARD);
+	memset(base + GUARD, FRESH, size);
+	memset(base + GUARD + size, PAD, GUARD);
+	slot->ptr = base + GUARD;
+	slot->size = size;
+	return (base + GUARD);
+}
+
+void	__wrap_free(void *ptr)
+{
+	t_slot	*slot;
+
+	if (ptr == NULL)
+		return ;
+	slot = find_slot(ptr);
+	if (slot == NULL)
+	{
+		__real_free(ptr);
+		return ;
+	}
+	check_slot(slot);
+	slot->ptr = NULL;
+	__real_free((unsigned char *)ptr - GUARD);
+}
+
+ssize_t	__wrap_read(int fd, void *buf, size_t count)
+{
+	static const size_t	chunks[] = {1, 3, 2};
+	static size_t		turn;
+	t_slot				*owner;
+	size_t				want;
+	ssize_t				got;
+
+	owner = find_owner(buf);
+	if (owner && (unsigned char *)buf + count > owner->ptr + owner->size)
+		die("LECTURE HORS DE LA ZONE ALLOUEE\n");
+	want = chunks[turn++ % 3];
+	if (want > count)
+		want = count;
+	got = __real_read(fd, buf, want);
+	if (got >= 0 && (size_t)got < count)
+		memset((unsigned char *)buf + got, 'Z', count - (size_t)got);
+	return (got);
+}
 
 int main(int argc, char **argv)
 {
@@ -59,6 +193,7 @@ int main(int argc, char **argv)
 	{
 		size_t i;
 
+		check_all();
 		putchar('[');
 		for (i = 0; line[i]; i++)
 		{
@@ -71,7 +206,9 @@ int main(int argc, char **argv)
 		free(line);
 		count++;
 	}
+	check_all();
 	line = get_next_line(fds[0]);
+	check_all();
 	puts(line ? "reprise inattendue" : "fin");
 	free(line);
 	return (0);
@@ -171,7 +308,7 @@ const permutations=(letters:string):string=>{
 
 const exercises:Exercise[]=[
 build({id:'broken_gnl',
- statement:`Le sujet fournit un get_next_line qui compile mais se comporte mal : corrige-le sans le réécrire entièrement. Contrat : get_next_line(fd) retourne la prochaine ligne lue sur fd, retour à la ligne inclus s’il existe, dans une zone allouée que l’appelant libère. Elle retourne NULL quand il n’y a plus rien à lire ou si read échoue. La dernière ligne est retournée même sans retour à la ligne final. BUFFER_SIZE est choisi à la compilation (une valeur par défaut est donnée par la garde #ifndef du prototype) et la fonction doit marcher pour toute valeur supérieure ou égale à 1. Symptômes constatés : des lignes perdent leur premier caractère, la dernière ligne disparaît quand elle n’a pas de retour à la ligne, et un contrôleur mémoire signale une écriture hors de la zone allouée. Dans Ft_Next on rend un seul fichier, get_next_line.c ; les tests alimentent un tube à partir de l’argument du programme de test.`,
+ statement:`Le sujet fournit un get_next_line qui compile mais se comporte mal : corrige-le sans le réécrire entièrement. Contrat : get_next_line(fd) retourne la prochaine ligne lue sur fd, retour à la ligne inclus s’il existe, dans une zone allouée que l’appelant libère. Elle retourne NULL quand il n’y a plus rien à lire ou si read échoue. La dernière ligne est retournée même sans retour à la ligne final. BUFFER_SIZE est choisi à la compilation et la fonction doit marcher pour toute valeur supérieure ou égale à 1 (la garde #ifndef du prototype fournit 42 pour tes essais ; Ft_Next compile ta solution avec BUFFER_SIZE=3, volontairement petit, et read ne rend alors que 1 à 3 octets à la fois). Symptômes constatés : des lignes perdent leur premier caractère, la dernière ligne disparaît quand elle n’a pas de retour à la ligne, et un contrôleur mémoire signale une écriture hors de la zone allouée. Le correcteur surveille les zones allouées avec malloc : écrire un seul octet au-delà de la taille demandée (par exemple l’octet nul final d’une ligne) fait échouer le test, même si le programme semble fonctionner. Dans Ft_Next on rend un seul fichier, get_next_line.c ; les tests alimentent un tube à partir de l’argument du programme de test.`,
  prototype:gnlPrototype,
  starter:String.raw`/* get_next_line fourni avec le sujet : il compile, mais il est bogué. */
 #include <stdlib.h>
@@ -282,6 +419,7 @@ char	*get_next_line(int fd)
 }
 `,
  allowedFunctions:['read','malloc','free'],harness:gnlHarness,
+ linkFlags:['-Wl,--wrap=malloc','-Wl,--wrap=free','-Wl,--wrap=read'],defines:{BUFFER_SIZE:'3'},
  testCases:tc([
   ['Trois lignes',['a\nbb\nccc\n'],gnlRun('a\nbb\nccc\n')],
   ['Sans retour à la ligne final',['a\nbb\nccc'],gnlRun('a\nbb\nccc')],
