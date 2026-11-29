@@ -43,7 +43,9 @@ test('tous les exercices du catalogue donnent des noms de dossier et de fichier 
 test('racine : défaut dans le dossier personnel, variable absolue, conflit avec l’installation',()=>{
   const home=path.resolve('/tmp/ft-home'),install=path.resolve('/tmp/ft-install/app');
   assert.equal(resolveWorkspaceRoot({env:{},installRoot:install,home}),path.join(home,'ft_next_rendu'));
-  assert.equal(resolveWorkspaceRoot({env:{FT_NEXT_WORKSPACE_DIR:path.resolve('/tmp/ft-other')},installRoot:install,home}),path.resolve('/tmp/ft-other'));
+  const other=process.platform==='win32'?path.join(home,'rendus'):path.resolve('/tmp/ft-other');
+  assert.equal(resolveWorkspaceRoot({env:{FT_NEXT_WORKSPACE_DIR:other},installRoot:install,home}),other);
+  if(process.platform==='win32')assert.throws(()=>resolveWorkspaceRoot({env:{FT_NEXT_WORKSPACE_DIR:path.resolve('/tmp/ft-other')},installRoot:install,home}),/USERPROFILE/);
   for(const bad of ['relatif/dossier',install,path.join(install,'rendu'),path.dirname(install)])
     assert.throws(()=>resolveWorkspaceRoot({env:{FT_NEXT_WORKSPACE_DIR:bad},installRoot:install,home}),/FT_NEXT_WORKSPACE_DIR|dossier d’installation/,bad);
 });

@@ -504,8 +504,10 @@ export type CleanupReport={scanned:number;removed:string[];kept:{path:string;rea
 // son hash recalculé, puis supprimé ou restauré (fenêtre TOCTOU).
 export async function cleanupWorkspaces(options:{root:string;isFinished:(userId:string,attemptId:string)=>boolean|Promise<boolean>;onlyUserDir?:string}):Promise<CleanupReport>{
   const report:CleanupReport={scanned:0,removed:[],kept:[]};
-  const rel=(full:string)=>path.relative(options.root,full)||'.';
-  let realRoot:string;
+  let realRoot:string='';
+  // Relative to the resolved root: entries are walked from realRoot, and on Windows the
+  // given root may be a short 8.3 alias (RUNNER~1) of the same directory.
+  const rel=(full:string)=>path.relative(realRoot||options.root,full)||'.';
   try{
     if(!await lstatOrNull(options.root))return report;
     realRoot=await fs.realpath(options.root);
