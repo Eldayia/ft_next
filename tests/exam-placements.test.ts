@@ -33,7 +33,7 @@ test('ids et fichiers attendus sont sûrs pour le runner',()=>{
 });
 
 test('Rank 03 (lot C1) : placements des sujets réalisables avec le runner actuel',()=>{
-  const expected:Record<string,number>={broken_gnl:1,ft_scanf:1,permutations:2};
+  const expected:Record<string,number>={broken_gnl:1,ft_scanf:1,permutations:2,filter:1,n_queens:2,powerset:2,rip:2,tsp:2};
   for(const [id,level] of Object.entries(expected)){
     const e=exercises.find(item=>item.id===id);
     assert.ok(e,id);

@@ -38,13 +38,13 @@ export const examPrepAxes:ExamPrepAxis[]=[
     id:'stdin-io',
     title:'Entrées et tampons',
     description:'Lire stdin ou un descripteur par morceaux, garder un reste et gérer la fin d’entrée.',
-    skillIds:['exam.broken_gnl','exam.ft_scanf'],
+    skillIds:['exam.broken_gnl','exam.ft_scanf','exam.filter'],
   },
   {
     id:'backtracking',
     title:'Récursivité et retour arrière',
     description:'Construire des solutions par choix, exploration et annulation.',
-    skillIds:['exam.permutations'],
+    skillIds:['exam.permutations','exam.n_queens','exam.powerset','exam.rip','exam.tsp'],
   },
 ];
 
