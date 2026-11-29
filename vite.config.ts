@@ -2,7 +2,7 @@ import { defineConfig } from 'vite';
 const apiTarget=`http://127.0.0.1:${Number(process.env.FT_NEXT_PORT??process.env.NEXT_PORT??4318)}`;
 
 export default defineConfig({
-  build:{outDir:'dist'},
+  build:{outDir:'dist',chunkSizeWarningLimit:600},
   server:{
     host:'127.0.0.1',
     proxy:{

@@ -86,11 +86,6 @@ racine pour contourner ce refus.
 
 ## Anciennes installations et checkout source
 
-Les anciens scripts `INSTALL_ARCH.sh`, `INSTALL_KALI.sh` et
-`INSTALL_WINDOWS.bat` appartiennent au parcours historique depuis les sources.
-Ils peuvent installer des dépendances et modifier le système ; ils ne sont pas
-les installateurs autonomes de la nouvelle distribution.
-
 Une ancienne installation, y compris au chemin par défaut, n'est **pas
 automatiquement adoptée** par le nouvel installateur ou l'updater. La transition
 nécessite une procédure contrôlée **en place au même chemin** :

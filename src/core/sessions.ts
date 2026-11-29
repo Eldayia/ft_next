@@ -3,14 +3,20 @@ import type {LearnerState,LearningSession} from './types.js';
 import {candidates,iso,event,startAttempt,finishAttempt,applyEvidence,refresh} from './engine.js';
 import {exercises,exerciseById} from '../../content/exercises.js';
 import {lessonForSkills} from '../../content/lessons.js';
-import {examProfile} from '../../content/exam-profiles.js';
-// Un exercice par niveau, tiré au hasard, en évitant les sujets des deux dernières simulations.
-export function pickSimulation(s:LearnerState,random=Math.random){
- const recent=new Set(s.sessions.filter(x=>x.kind==='simulation').slice(-2).flatMap(x=>x.exerciseIds));
- return examProfile.levels.map(level=>{const pool=exercises.filter(e=>e.available&&e.difficulty===level);const fresh=pool.filter(e=>!recent.has(e.id));const from=fresh.length?fresh:pool;return from[Math.floor(random()*from.length)].id;});
+import {examProfile,profileById,findProfile,isCurrentAt,DEFAULT_PROFILE_ID} from '../../content/exam-profiles.js';
+// Un exercice par niveau, tiré au hasard, en évitant les sujets des deux dernières simulations du même profil.
+export function pickSimulation(s:LearnerState,random=Math.random,profileId=DEFAULT_PROFILE_ID){
+ const profile=profileById(profileId);
+ const recent=new Set(s.sessions.filter(x=>x.kind==='simulation'&&(x.profileId??DEFAULT_PROFILE_ID)===profile.id).slice(-2).flatMap(x=>x.exerciseIds));
+ return profile.levels.map(level=>{const pool=profile.track?exercises.filter(e=>isCurrentAt(e,profile.track!,level)):exercises.filter(e=>e.available&&e.difficulty===level&&!e.exam?.some(p=>p.track==='rank03'||p.track==='rank04'));if(!pool.length)throw new Error('Aucun sujet disponible pour le niveau '+level+'.');const fresh=pool.filter(e=>!recent.has(e.id));const from=fresh.length?fresh:pool;return from[Math.floor(random()*from.length)].id;});
 }
+// Les niveaux et les points sont lus dans la session (figés au démarrage), puis dans le profil s'il existe encore,
+// enfin par position : un profil renommé ou retiré ne doit jamais bloquer la clôture d'une session.
 export function simulationScore(session:LearningSession,attempts:{exerciseId:string;correct:boolean|null}[]){
- const points=(id:string)=>examProfile.levelPoints[exerciseById(id).difficulty]??0;const total=session.exerciseIds.reduce((n,id)=>n+points(id),0);
+ const profile=findProfile(session.profileId);
+ const levels=session.levels??profile?.levels,table=session.levelPoints??profile?.levelPoints;
+ const points=(id:string)=>{const i=session.exerciseIds.indexOf(id);if(i<0)return 0;const level=levels?.[i]??i+1;return table?.[level]??10*(i+1);};
+ const total=session.exerciseIds.reduce((n,id)=>n+points(id),0);
  return total?Math.round(attempts.filter(a=>a.correct).reduce((n,a)=>n+points(a.exerciseId),0)/total*100):0;
 }
 // Sprint : environ 20 minutes de temps Normal, entre 3 et 6 exercices, choisis
@@ -22,12 +28,13 @@ export function pickSprint(s:LearnerState,now=Date.now()){
  for(const e of pool){if(picked.length>=6)break;if(picked.length<3||total+e.normalTimeTarget<=SPRINT_BUDGET_SECONDS){picked.push(e.id);total+=e.normalTimeTarget;}}
  return picked;
 }
-export function startSession(s:LearnerState,kind:'sprint'|'simulation',now=Date.now(),random=Math.random){
+export function startSession(s:LearnerState,kind:'sprint'|'simulation',now=Date.now(),random=Math.random,profileId=DEFAULT_PROFILE_ID){
  if(s.sessions.some(x=>!x.finishedAt)||s.attempts.some(a=>a.status==='active'))throw new Error('Termine d’abord la tentative ou la session en cours.');
- const exerciseIds=kind==='simulation'?pickSimulation(s,random):pickSprint(s,now);
- if(exerciseIds.length<3)throw new Error('Il manque des bases accessibles pour lancer ce Sprint.');
- const session:LearningSession={id:randomUUID(),kind,profileVersion:kind==='simulation'?examProfile.version:1,exerciseIds,attemptIds:[],startedAt:iso(now),finishedAt:null,timeTargetSeconds:kind==='simulation'?examProfile.durationSeconds:exerciseIds.reduce((n,id)=>n+exerciseById(id).normalTimeTarget,0),score:null};
- s.sessions.push(session);event(s,'session_started',{sessionId:session.id,kind,profileVersion:session.profileVersion},now);nextSessionAttempt(s,session,now);return session;
+ const profile=kind==='simulation'?profileById(profileId):examProfile;
+ const exerciseIds=kind==='simulation'?pickSimulation(s,random,profile.id):pickSprint(s,now);
+ if(kind==='sprint'&&exerciseIds.length<3)throw new Error('Il manque des bases accessibles pour lancer ce Sprint.');
+ const session:LearningSession={id:randomUUID(),kind,profileVersion:kind==='simulation'?profile.version:1,...(kind==='simulation'&&profile.id!==DEFAULT_PROFILE_ID?{profileId:profile.id}:{}),...(kind==='simulation'?{levels:[...profile.levels],levelPoints:{...profile.levelPoints}}:{}),exerciseIds,attemptIds:[],startedAt:iso(now),finishedAt:null,timeTargetSeconds:kind==='simulation'?profile.durationSeconds:exerciseIds.reduce((n,id)=>n+exerciseById(id).normalTimeTarget,0),score:null};
+ s.sessions.push(session);event(s,'session_started',{sessionId:session.id,kind,profileVersion:session.profileVersion,...(session.profileId?{profileId:session.profileId}:{})},now);nextSessionAttempt(s,session,now);return session;
 }
 export function nextSessionAttempt(s:LearnerState,session:LearningSession,now=Date.now()){
  if(session.finishedAt)throw new Error('Session terminée.');const active=s.attempts.find(a=>a.sessionId===session.id&&a.status==='active');if(active)return active;

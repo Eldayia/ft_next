@@ -148,6 +148,15 @@ export function ShortcutsHelp({open,onClose}:{open:boolean;onClose:()=>void}){
       <dt><kbd>Échap</kbd></dt><dd>Revenir depuis une fiche ou une leçon</dd>
       <dt><kbd>?</kbd></dt><dd>Afficher cette aide</dd>
     </dl>
+    <h3>Dans l’éditeur de code</h3>
+    <dl>
+      <dt><kbd>Tab</kbd> / <kbd>Maj</kbd> + <kbd>Tab</kbd></dt><dd>Insérer une tabulation, indenter ou désindenter</dd>
+      <dt><kbd>Échap</kbd> puis <kbd>Tab</kbd></dt><dd>Sortir de l’éditeur au clavier</dd>
+      <dt><kbd>Ctrl</kbd> + <kbd>Entrée</kbd></dt><dd>Compiler et tester</dd>
+      <dt><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>H</kbd></dt><dd>Insérer ou mettre à jour l’en-tête 42</dd>
+      <dt><kbd>Ctrl</kbd> + <kbd>F</kbd></dt><dd>Rechercher dans le code</dd>
+      <dt><kbd>:w</kbd> / <kbd>:make</kbd></dt><dd>En mode Vim : enregistrer le brouillon / compiler et tester</dd>
+    </dl>
     <p className="footnote">Les raccourcis sont inactifs dans un champ de saisie, pendant une session et pendant une mise à jour.</p>
     <button className="primary" onClick={onClose}>Fermer l’aide</button>
   </dialog>;
@@ -161,7 +170,7 @@ export function useShortcuts({disabled,go,back,openHelp}:{disabled:boolean;go:(r
       const {disabled,go,back,openHelp}=latest.current;
       if(event.defaultPrevented||disabled||updateLocked())return;
       const target=event.target as HTMLElement|null;
-      if(target?.closest?.('input,textarea,select,[contenteditable=""],[contenteditable="true"]'))return;
+      if(target?.closest?.('input,textarea,select,.cm-editor,[contenteditable=""],[contenteditable="true"]'))return;
       if(document.querySelector('dialog[open]'))return;
       if(event.altKey&&!event.ctrlKey&&!event.metaKey){
         const digit=/^Digit([1-5])$/.exec(event.code);

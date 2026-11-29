@@ -1,14 +1,15 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {exercises} from '../content/exercises.js';
+import {packExercises} from '../content/packs/index.js';
 import {missingPrerequisites,seed,startAttempt,unlocked} from '../src/core/engine.js';
 
 const modes=['free','timed_normal','timed_hard'] as const;
 const now=Date.parse('2026-01-01T12:00:00Z');
 
-test('les starters des 76 exercices disponibles se lancent dans les trois modes sans historique',()=>{
+test('les starters de tous les exercices disponibles (catalogue et packs) se lancent dans les trois modes sans historique',()=>{
   const available=exercises.filter(exercise=>exercise.available);
-  assert.equal(available.length,76);
+  assert.equal(available.length,76+packExercises.filter(e=>e.available).length);
   for(const exercise of available){
     for(const mode of modes){
       const state=seed(now);

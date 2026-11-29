@@ -74,6 +74,8 @@ jobs:
           tests/sessions.test.ts
           tests/exercise-access.test.ts
           tests/exam-prep-map.test.ts
+          tests/exam-placements.test.ts
+          tests/rank02-prototypes.test.ts
           tests/updates.test.ts
           tests/ui-api.test.ts
           tests/backup-rename.test.ts
@@ -87,6 +89,13 @@ jobs:
           tests/update-network.test.ts
           tests/update-ui.test.ts
           tests/theme.test.ts
+          tests/editor-prefs.test.ts
+          tests/editor-policy.test.ts
+          tests/header42.test.ts
+          tests/ide-ui.test.ts
+          tests/workspace.test.ts
+          tests/editor-launch.test.ts
           tests/navigation.test.ts
+          tests/catalog-filters.test.ts
           tests/release-packaging.test.ts
           tests/release-workflow.test.ts

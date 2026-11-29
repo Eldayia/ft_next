@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {extname,resolve,sep} from 'node:path';
 import type {Page} from '@playwright/test';
 import {exerciseById} from '../content/exercises.js';
-import {launchBrowser} from './browser.js';
+import {launchBrowser,readCode} from './browser.js';
 import {preparedUpdateKey} from '../src/ui/update-notice.js';
 
 // Serve only the built UI. Every API is mocked: no database, release download or installation.
@@ -194,7 +194,7 @@ try{
       await h.page.getByRole('alert').filter({hasText:'Sauvegarde refusée'}).waitFor();
       assert.equal(h.applies,0);
       assert.equal(await h.page.locator('[inert]').count(),0);
-      assert.equal(await h.page.getByLabel('Code C',{exact:true}).inputValue(),'/* ne pas perdre */');
+      assert.equal(await readCode(h.page.getByLabel('Code C',{exact:true})),'/* ne pas perdre */');
       h.options.failDraft=false;
       await h.page.getByRole('button',{name:'Réessayer la mise à jour'}).click();
       await h.page.getByRole('button',{name:'Confirmer et redémarrer'}).click();
