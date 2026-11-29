@@ -13,13 +13,13 @@ const WPATHS={dir:'C:\\Users\\u\\ft_next_rendu\\alice-012345\\ft_putchar',file:'
 function linux(executables:string[],env:NodeJS.ProcessEnv={},over:Partial<LaunchDeps>={}):LaunchDeps{
   const set=new Set(executables);
   return {platform:'linux',env:{PATH:'/usr/bin',DISPLAY:':0',...env},home:'/home/u',isExecutable:f=>set.has(f),
-    spawn:()=>{throw new Error('aucun vrai processus dans ces tests');},statConfig:()=>null,readConfig:()=>'',uid:1000,...over};
+    spawn:()=>{throw new Error('aucun vrai processus dans ces tests');},exists:f=>set.has(f),openConfig:()=>null,uid:1000,...over};
 }
 function windows(executables:string[],env:NodeJS.ProcessEnv={},over:Partial<LaunchDeps>={}):LaunchDeps{
   const set=new Set(executables.map(f=>f.toLowerCase()));
   return {platform:'win32',env:{PATH:'C:\\Windows\\System32;C:\\Tools',LOCALAPPDATA:'C:\\Users\\u\\AppData\\Local',ProgramFiles:'C:\\Program Files',SystemRoot:'C:\\Windows',...env},
     home:'C:\\Users\\u',isExecutable:f=>set.has(f.toLowerCase())&&/\.exe$/i.test(f),
-    spawn:()=>{throw new Error('aucun vrai processus dans ces tests');},statConfig:()=>null,readConfig:()=>'',uid:null,...over};
+    spawn:()=>{throw new Error('aucun vrai processus dans ces tests');},exists:f=>set.has(f.toLowerCase()),openConfig:()=>null,uid:null,...over};
 }
 const spec=(id:EditorId,deps:LaunchDeps,load=NONE,paths=PATHS)=>{const s=buildLaunch(id,paths,deps,load);return [s.bin,...s.argv];};
 
@@ -32,7 +32,7 @@ test('préréglages graphiques Linux : argv exact',()=>{
     ['clion',['/usr/bin/clion',PATHS.dir]],
     ['zed',['/usr/bin/zeditor',PATHS.dir,PATHS.file]],
     ['sublime',['/usr/bin/subl',PATHS.dir,PATHS.file]],
-    ['gvim',['/usr/bin/gvim','--cmd','set nomodeline','--',PATHS.file]],
+    ['gvim',['/usr/bin/gvim','--cmd','set nomodeline','--cmd','autocmd BufReadPre * setlocal nomodeline','--',PATHS.file]],
   ];
   for(const [id,expected] of table)assert.deepEqual(spec(id,d),expected,id);
   assert.equal(buildLaunch('vscode',PATHS,d,NONE).cwd,PATHS.dir);
@@ -47,7 +47,7 @@ test('résolution des binaires sans which : PATH, ~/.local/bin, snap, flatpak, T
 });
 
 test('éditeurs de terminal Linux : nomodeline et conventions par terminal',()=>{
-  const cmdNvim=['/usr/bin/nvim','--cmd','set nomodeline','--',PATHS.file];
+  const cmdNvim=['/usr/bin/nvim','--cmd','set nomodeline','--cmd','autocmd BufReadPre * setlocal nomodeline','--',PATHS.file];
   const table:[string,string[],NodeJS.ProcessEnv,string[]][]=[
     ['kitty',['kitty'],{},['/usr/bin/kitty',...cmdNvim]],
     ['foot',['foot'],{},['/usr/bin/foot',...cmdNvim]],
@@ -66,7 +66,7 @@ test('éditeurs de terminal Linux : nomodeline et conventions par terminal',()=>
   ];
   for(const [name,terms,env,expected] of table)assert.deepEqual(spec('nvim',linux(['/usr/bin/nvim',...terms.map(t=>'/usr/bin/'+t)],env)),expected,name);
   const withTerm=linux(['/usr/bin/vim','/usr/bin/emacs','/usr/bin/kitty']);
-  assert.deepEqual(spec('vim',withTerm),['/usr/bin/kitty','/usr/bin/vim','--cmd','set nomodeline','--',PATHS.file]);
+  assert.deepEqual(spec('vim',withTerm),['/usr/bin/kitty','/usr/bin/vim','--cmd','set nomodeline','--cmd','autocmd BufReadPre * setlocal nomodeline','--',PATHS.file]);
   const emacs=spec('emacs',withTerm);
   assert.deepEqual(emacs.slice(0,3),['/usr/bin/kitty','/usr/bin/emacs','-nw']);
   assert.ok(emacs.includes('(setq enable-local-variables :none enable-local-eval nil)'));
@@ -114,7 +114,9 @@ test('dossier : xdg-open sous Linux, explorer.exe sous Windows (sortie non nulle
 test('Windows : .exe uniquement, Code.exe à côté de bin\\code.cmd, emplacements usuels',()=>{
   const cmdOnly=windows(['C:\\Tools\\code.cmd']);
   assert.throws(()=>spec('vscode',cmdOnly,NONE,WPATHS),(e:any)=>e.code==='NOT_FOUND');
-  const viaBin=windows(['C:\\VSC\\Code.exe'],{PATH:'C:\\VSC\\bin;C:\\Windows'});
+  const viaBin=windows(['C:\\VSC\\Code.exe','C:\\VSC\\bin\\code.cmd'],{PATH:'C:\\VSC\\bin;C:\\Windows'});
+  const noLauncher=windows(['C:\\VSC\\Code.exe'],{PATH:'C:\\VSC\\bin;C:\\Windows'});
+  assert.throws(()=>spec('vscode',noLauncher,NONE,WPATHS),(e:any)=>e.code==='NOT_FOUND');
   assert.deepEqual(spec('vscode',viaBin,NONE,WPATHS),['C:\\VSC\\Code.exe',WPATHS.dir,WPATHS.file]);
   const installed=windows(['C:\\Users\\u\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe']);
   assert.equal(spec('vscode',installed,NONE,WPATHS)[0],'C:\\Users\\u\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe');
@@ -123,9 +125,9 @@ test('Windows : .exe uniquement, Code.exe à côté de bin\\code.cmd, emplacemen
 
 test('Windows : terminal via wt.exe, repli direct si le chemin contient « ; »',()=>{
   const d=windows(['C:\\Tools\\nvim.exe','C:\\Windows\\System32\\wt.exe']);
-  assert.deepEqual(spec('nvim',d,NONE,WPATHS),['C:\\Windows\\System32\\wt.exe','-w','new','nt','-d',WPATHS.dir,'C:\\Tools\\nvim.exe','--cmd','set nomodeline','--',WPATHS.file]);
+  assert.deepEqual(spec('nvim',d,NONE,WPATHS),['C:\\Windows\\System32\\wt.exe','-w','new','nt','-d',WPATHS.dir,'C:\\Tools\\nvim.exe','--cmd','set nomodeline','--cmd','autocmd BufReadPre * setlocal nomodeline','--',WPATHS.file]);
   const semicolon={dir:'C:\\a;b\\ft_putchar',file:'C:\\a;b\\ft_putchar\\ft_putchar.c'};
-  assert.deepEqual(spec('nvim',d,NONE,semicolon),['C:\\Tools\\nvim.exe','--cmd','set nomodeline','--',semicolon.file]);
+  assert.deepEqual(spec('nvim',d,NONE,semicolon),['C:\\Tools\\nvim.exe','--cmd','set nomodeline','--cmd','autocmd BufReadPre * setlocal nomodeline','--',semicolon.file]);
   assert.deepEqual(spec('nvim',windows(['C:\\Tools\\nvim.exe']),NONE,WPATHS)[0],'C:\\Tools\\nvim.exe');
   assert.throws(()=>spec('vim',windows(['C:\\Tools\\vim.cmd']),NONE,WPATHS),(e:any)=>e.code==='NOT_FOUND');
   assert.ok(detectEditors(windows(['C:\\Tools\\nvim.exe']),NONE).find(i=>i.id==='nvim')!.available);
@@ -133,7 +135,7 @@ test('Windows : terminal via wt.exe, repli direct si le chemin contient « ; »'
 
 test('sanitizeEnv retire FT_NEXT_*, NODE_OPTIONS, NODE_PATH et ELECTRON_RUN_AS_NODE',()=>{
   const env={PATH:'/usr/bin',HOME:'/home/u',FT_NEXT_PORT:'1',FT_NEXT_ANY:'x',NODE_OPTIONS:'--require x',NODE_PATH:'/x',ELECTRON_RUN_AS_NODE:'1',NEXT_PORT:'2',DISPLAY:':0'};
-  assert.deepEqual(sanitizeEnv(env,'linux'),{PATH:'/usr/bin',HOME:'/home/u',DISPLAY:':0'});
+  assert.deepEqual(sanitizeEnv({...env,ELECTRON_OZONE_PLATFORM_HINT:'x',VSCODE_IPC_HOOK:'x',npm_config_cache:'x',NPM_TOKEN:'x'},'linux'),{PATH:'/usr/bin',HOME:'/home/u',DISPLAY:':0'});
   assert.deepEqual(sanitizeEnv({Path:'C:\\x',ft_next_secret:'1',Node_Options:'x',electron_run_as_node:'1',TEMP:'C:\\t'},'win32'),{Path:'C:\\x',TEMP:'C:\\t'});
 });
 
@@ -141,7 +143,8 @@ const stat=(over:Partial<ConfigStat>={}):ConfigStat=>({isFile:true,uid:1000,mode
 const CONFIG='{"version":1,"custom":{"label":"Mon éditeur","argv":["/opt/ed","--goto","{file}:{line}","{dir}"],"terminal":false},"terminal":{"argv":["/opt/term","-e"]}}';
 
 test('editor.json : propriétaire, mode, taille, JSON, limites',()=>{
-  const load=(st:ConfigStat|null,raw=CONFIG,platform:'linux'|'win32'=platform0)=>loadEditorConfig('/cfg/editor.json',linux([],{},{statConfig:()=>st,readConfig:()=>raw,platform,uid:platform==='win32'?null:1000}));
+  let closed=0;
+  const load=(st:ConfigStat|null,raw=CONFIG,platform:'linux'|'win32'=platform0,parent:{uid:number;mode:number}|null={uid:1000,mode:0o40700})=>loadEditorConfig('/cfg/editor.json',linux([],{},{openConfig:()=>st?{stat:st,parent,read:()=>raw,close:()=>{closed++;}}:null,platform,uid:platform==='win32'?null:1000}));
   const platform0='linux' as const;
   assert.deepEqual(load(null),{path:'/cfg/editor.json',config:null,error:null});
   const good=load(stat());
@@ -151,6 +154,10 @@ test('editor.json : propriétaire, mode, taille, JSON, limites',()=>{
   assert.match(load(stat({mode:0o100664})).error!,/autres comptes/);
   assert.match(load(stat({mode:0o100602})).error!,/autres comptes/);
   assert.equal(load(stat({mode:0o100644})).error,null);
+  assert.match(load(stat(),CONFIG,'linux',{uid:0,mode:0o40755}).error!,/dossier de editor\.json/);
+  assert.match(load(stat(),CONFIG,'linux',{uid:1000,mode:0o40777}).error!,/dossier de editor\.json/);
+  assert.equal(load(stat(),CONFIG,'linux',null).error,null);
+  assert.ok(closed>0,'descripteur refermé');
   assert.match(load(stat({isFile:false})).error!,/régulier/);
   assert.match(load(stat({size:70000})).error!,/volumineux/);
   assert.match(load(stat(),'{pas du json').error!,/JSON/);
@@ -240,4 +247,12 @@ test('limite de débit : 1 lancement / 2 s et 20 / 10 min',()=>{
   assert.ok(!blocked.ok&&blocked.retryAfterMs>0);
   now+=10*60_000;
   assert.deepEqual(limiter.take(),{ok:true});
+});
+
+test('Windows : terminal.argv d’editor.json est pris en compte (.exe uniquement)',()=>{
+  const load:ConfigLoad={path:'x',error:null,config:{terminal:['C:\\Tools\\myterm.exe','/run']}};
+  const d=windows(['C:\\Tools\\nvim.exe','C:\\Tools\\myterm.exe','C:\\Windows\\System32\\wt.exe']);
+  assert.deepEqual(spec('nvim',d,load,WPATHS).slice(0,3),['C:\\Tools\\myterm.exe','/run','C:\\Tools\\nvim.exe']);
+  const missing:ConfigLoad={path:'x',error:null,config:{terminal:['C:\\Tools\\absent.exe']}};
+  assert.throws(()=>spec('nvim',d,missing,WPATHS),(e:any)=>e.code==='UNAVAILABLE');
 });

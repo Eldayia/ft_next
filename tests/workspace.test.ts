@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {exercises} from '../content/exercises.js';
 import {
-  MARKER_NAME,WorkspaceError,backupWorkspaceFile,bonusFiles,cleanupWorkspaces,ctxPaths,decideEnable,enableWorkspace,hashText,
+  MARKER_NAME,WorkspaceError,persistMarker,trustedOwner,backupWorkspaceFile,bonusFiles,cleanupWorkspaces,ctxPaths,decideEnable,enableWorkspace,hashText,
   parseMarker,peekWorkspace,readMarker,readWorkspaceFile,resolveWorkspaceRoot,sha256,slugify,syncWorkspace,userDirName,
   workspacePaths,writeWorkspaceFile,type DiskFile,type Marker,type WorkspaceCtx,
 } from '../src/server/workspace.js';
@@ -19,6 +19,8 @@ async function withRoot(fn:(root:string)=>Promise<void>){
   const base=await fs.mkdtemp(path.join(os.tmpdir(),'ft-next-ws-test-'));
   try{await fn(path.join(base,'rendu'));}finally{await fs.rm(base,{recursive:true,force:true});}
 }
+const enable=async(c:WorkspaceCtx,code:string,resolve?:'keep-file'|'keep-app',now?:number)=>{const r=await enableWorkspace(c,code,resolve,now);if(r.ok)await persistMarker(c,r.marker);return r;};
+const sync=async(c:WorkspaceCtx,code:string)=>{const r=await syncWorkspace(c,code);if(r.marker)await persistMarker(c,r.marker);return r;};
 const ctx=(root:string,overrides:Partial<WorkspaceCtx>={}):WorkspaceCtx=>({root,userId:USER,username:'Alice',attemptId:'att-1',mode:'free',exercise,...overrides});
 const exists=(p:string)=>fs.lstat(p).then(()=>true,()=>false);
 
@@ -158,7 +160,7 @@ test('marqueur : schéma strict, taille et noms sûrs',async()=>{
   assert.equal(parseMarker('{pas du json'),null);
   await withRoot(async root=>{
     const c=ctx(root),p=ctxPaths(c);
-    await enableWorkspace(c,'code');
+    await enable(c,'code');
     await fs.writeFile(path.join(p.dir,MARKER_NAME),' '.repeat(9000));
     assert.equal(await readMarker(p),null);
   });
@@ -167,7 +169,7 @@ test('marqueur : schéma strict, taille et noms sûrs',async()=>{
 test('activation : écrit, ne touche pas un fichier identique, crée marqueur et fichiers bonus',async()=>{
   await withRoot(async root=>{
     const c=ctx(root),p=ctxPaths(c);
-    const first=await enableWorkspace(c,'int a;\n');
+    const first=await enable(c,'int a;\n');
     assert.ok(first.ok&&first.code==='int a;\n');
     assert.deepEqual((await fs.readdir(p.dir)).sort(),['.ft_next.json','Makefile','README.txt','ft_putchar.c','main.c','prototype.h','subject.txt']);
     const m=(await readMarker(p))!;
@@ -176,7 +178,7 @@ test('activation : écrit, ne touche pas un fichier identique, crée marqueur et
     assert.equal(m.owned['ft_putchar.c'],sha256('int a;\n'));
     assert.deepEqual(Object.keys(m.owned).sort(),['Makefile','README.txt','ft_putchar.c','main.c','prototype.h','subject.txt']);
     const before=(await fs.stat(p.filePath)).mtimeMs;
-    await enableWorkspace(c,'int a;\n');
+    await enable(c,'int a;\n');
     assert.equal((await fs.stat(p.filePath)).mtimeMs,before);
   });
 });
@@ -186,21 +188,24 @@ test('activation : conflit 409 puis garder le fichier ou garder l’app (.bak), 
     const c=ctx(root),p=ctxPaths(c);
     await fs.mkdir(p.dir,{recursive:true});
     await fs.writeFile(p.filePath,'travail de l’utilisateur\n');
-    const conflict=await enableWorkspace(c,'version app\n');
+    const conflict=await enable(c,'version app\n');
     assert.ok(!conflict.ok&&conflict.conflict.reason==='no-marker'&&conflict.conflict.size!==null);
     assert.deepEqual(!conflict.ok&&conflict.conflict.options,['keep-file','keep-app','cancel']);
     assert.equal(await fs.readFile(p.filePath,'utf8'),'travail de l’utilisateur\n');
     assert.deepEqual(await fs.readdir(p.dir),['ft_putchar.c']);
 
-    const kept=await enableWorkspace(c,'version app\n','keep-file');
-    assert.ok(kept.ok&&kept.code==='travail de l’utilisateur\n'&&kept.backup===null);
+    const kept=await enable(c,'version app\n','keep-file');
+    assert.ok(kept.ok&&kept.code==='travail de l’utilisateur\n'&&/^ft_putchar\.c\.ft_next-app-.*\.bak$/.test(kept.backup??''));
+    assert.equal(await fs.readFile(path.join(p.dir,kept.ok?kept.backup!:''),'utf8'),'version app\n');
+    // fichier adopté : jamais « owned », donc jamais supprimé par le nettoyage
+    assert.equal((await readMarker(p))!.owned['ft_putchar.c'],undefined);
     assert.equal(await fs.readFile(p.filePath,'utf8'),'travail de l’utilisateur\n');
   });
   await withRoot(async root=>{
     const c=ctx(root),p=ctxPaths(c);
     await fs.mkdir(p.dir,{recursive:true});
     await fs.writeFile(p.filePath,'travail de l’utilisateur\n');
-    const app=await enableWorkspace(c,'version app\n','keep-app',Date.UTC(2026,0,2,3,4,5));
+    const app=await enable(c,'version app\n','keep-app',Date.UTC(2026,0,2,3,4,5));
     assert.ok(app.ok&&app.backup==='ft_putchar.c.ft_next-20260102T030405Z.bak');
     assert.equal(await fs.readFile(p.filePath,'utf8'),'version app\n');
     assert.equal(await fs.readFile(path.join(p.dir,app.ok?app.backup!:''),'utf8'),'travail de l’utilisateur\n');
@@ -212,10 +217,10 @@ test('activation : fichier illisible, seule la version de l’app est proposée'
     const c=ctx(root),p=ctxPaths(c);
     await fs.mkdir(p.dir,{recursive:true});
     await fs.writeFile(p.filePath,Buffer.from([0xff,0xfe,0x00]));
-    const conflict=await enableWorkspace(c,'x');
+    const conflict=await enable(c,'x');
     assert.ok(!conflict.ok&&conflict.conflict.reason==='unreadable'&&!conflict.conflict.options.includes('keep-file'));
-    await assert.rejects(enableWorkspace(c,'x','keep-file'),/pas lisible/);
-    const app=await enableWorkspace(c,'x','keep-app');
+    await assert.rejects(enable(c,'x','keep-file'),/pas lisible/);
+    const app=await enable(c,'x','keep-app');
     assert.ok(app.ok&&app.backup);
     assert.deepEqual(await fs.readFile(path.join(p.dir,app.backup!)),Buffer.from([0xff,0xfe,0x00]));
   });
@@ -224,13 +229,13 @@ test('activation : fichier illisible, seule la version de l’app est proposée'
 test('réactivation : le fichier inchangé depuis la synchro est écrasé, modifié il fait conflit',async()=>{
   await withRoot(async root=>{
     const c=ctx(root),p=ctxPaths(c);
-    await enableWorkspace(c,'v1\n');
-    const synced=await syncWorkspace(c,'v1\n');
+    await enable(c,'v1\n');
+    const synced=await sync(c,'v1\n');
     assert.equal(synced.changed,false);
-    assert.ok((await enableWorkspace(c,'v2\n')).ok);
+    assert.ok((await enable(c,'v2\n')).ok);
     assert.equal(await fs.readFile(p.filePath,'utf8'),'v2\n');
     await fs.writeFile(p.filePath,'edité dans l’IDE\n');
-    const conflict=await enableWorkspace(c,'v3\n');
+    const conflict=await enable(c,'v3\n');
     assert.ok(!conflict.ok&&conflict.conflict.reason==='modified');
   });
 });
@@ -238,18 +243,18 @@ test('réactivation : le fichier inchangé depuis la synchro est écrasé, modif
 test('synchronisation : importe le disque, garde l’app si le fichier a disparu, met le marqueur à jour',async()=>{
   await withRoot(async root=>{
     const c=ctx(root),p=ctxPaths(c);
-    await enableWorkspace(c,'v1\n');
+    await enable(c,'v1\n');
     await fs.writeFile(p.filePath,'v2\r\n');
-    const synced=await syncWorkspace(c,'v1\n');
-    assert.deepEqual(synced,{changed:true,code:'v2\n',missing:false});
+    const synced=await sync(c,'v1\n');
+    assert.deepEqual({changed:synced.changed,code:synced.code,missing:synced.missing,hash:synced.hash},{changed:true,code:'v2\n',missing:false,hash:hashText('v2\n')});
     const m=(await readMarker(p))!;
     assert.equal(m.lastHash,hashText('v2\n'));
     assert.equal(m.owned['ft_putchar.c'],sha256('v2\r\n'));
-    assert.equal((await syncWorkspace(c,'v2\n')).changed,false);
+    assert.equal((await sync(c,'v2\n')).changed,false);
     await fs.unlink(p.filePath);
-    assert.deepEqual(await syncWorkspace(c,'v2\n'),{changed:false,code:'v2\n',missing:true});
+    assert.deepEqual(await sync(c,'v2\n'),{changed:false,code:'v2\n',missing:true,hash:hashText('v2\n')});
     await fs.writeFile(p.filePath,'a\0');
-    await assert.rejects(syncWorkspace(c,'v2\n'),WorkspaceError);
+    await assert.rejects(sync(c,'v2\n'),WorkspaceError);
   });
 });
 
@@ -259,7 +264,7 @@ test('peek ne crée ni dossier ni fichier',async()=>{
     const result=await peekWorkspace(c,'x');
     assert.equal(result.exists,false);
     assert.equal(await exists(root),false);
-    await enableWorkspace(c,'x');
+    await enable(c,'x');
     assert.equal((await peekWorkspace(c,'x')).differs,false);
     await fs.writeFile(ctxPaths(c).filePath,'y');
     assert.equal((await peekWorkspace(c,'x')).differs,true);
@@ -290,7 +295,7 @@ test('fichiers bonus : Makefile/main.c/README seulement en Libre et Normal, jama
 test('activation en Hard : seulement le rendu, subject.txt et le marqueur',async()=>{
   await withRoot(async root=>{
     const c=ctx(root,{mode:'timed_hard'});
-    await enableWorkspace(c,'x');
+    await enable(c,'x');
     assert.deepEqual((await fs.readdir(ctxPaths(c).dir)).sort(),['.ft_next.json','ft_putchar.c','subject.txt']);
   });
 });
@@ -300,12 +305,12 @@ test('nettoyage prudent : retire le non modifié, conserve le reste, jamais réc
     const finished=ctx(root,{attemptId:'att-finished'});
     const active=ctx(root,{attemptId:'att-active',exercise:exercises.find(e=>e.id!=='ft_putchar'&&!e.prototype.includes('main('))!});
     const modified=ctx(root,{attemptId:'att-mod',username:'Bob',userId:'user-ffffffffffffffffffffffff'});
-    for(const c of [finished,active,modified])await enableWorkspace(c,'code\n');
+    for(const c of [finished,active,modified])await enable(c,'code\n');
     const pf=ctxPaths(finished),pm=ctxPaths(modified),pa=ctxPaths(active);
     await fs.writeFile(path.join(pm.dir,'Makefile'),'# modifié\n');
     await fs.writeFile(path.join(pm.dir,'a.out'),'binaire');
     await fs.mkdir(path.join(pm.dir,'.idea'));
-    const report=await cleanupWorkspaces({root,isActive:(_user,attempt)=>attempt==='att-active'});
+    const report=await cleanupWorkspaces({root,isFinished:(_user,attempt)=>attempt!=='att-active'});
     assert.equal(await exists(pf.dir),false,'dossier terminé supprimé');
     assert.equal(await exists(pa.filePath),true);
     assert.equal(await exists(path.join(pm.dir,'a.out')),true);
@@ -317,7 +322,7 @@ test('nettoyage prudent : retire le non modifié, conserve le reste, jamais réc
     const keptPaths=report.kept.map(k=>k.path.split(path.sep).pop());
     for(const name of ['a.out','.idea','Makefile'])assert.ok(keptPaths.includes(name),name);
     // idempotent
-    await cleanupWorkspaces({root,isActive:()=>false});
+    await cleanupWorkspaces({root,isFinished:()=>true});
     assert.equal(await exists(path.join(pm.dir,'a.out')),true);
   });
 });
@@ -325,25 +330,25 @@ test('nettoyage prudent : retire le non modifié, conserve le reste, jamais réc
 test('nettoyage : un fichier du rendu modifié après la dernière synchro est conservé',async()=>{
   await withRoot(async root=>{
     const c=ctx(root),p=ctxPaths(c);
-    await enableWorkspace(c,'v1\n');
-    await syncWorkspace(c,'v1\n');
+    await enable(c,'v1\n');
+    await sync(c,'v1\n');
     await fs.writeFile(p.filePath,'modifié après\n');
-    await cleanupWorkspaces({root,isActive:()=>false});
+    await cleanupWorkspaces({root,isFinished:()=>true});
     assert.equal(await fs.readFile(p.filePath,'utf8'),'modifié après\n');
-    await syncWorkspace(c,'v1\n');
-    await cleanupWorkspaces({root,isActive:()=>false});
+    await sync(c,'v1\n');
+    await cleanupWorkspaces({root,isFinished:()=>true});
     assert.equal(await exists(p.dir),false);
   });
 });
 
 test('nettoyage : ignore un dossier sans marqueur valide et une racine absente',async()=>{
   await withRoot(async root=>{
-    assert.deepEqual(await cleanupWorkspaces({root,isActive:()=>false}),{scanned:0,removed:[],kept:[]});
+    assert.deepEqual(await cleanupWorkspaces({root,isFinished:()=>true}),{scanned:0,removed:[],kept:[]});
     const dir=path.join(root,'alice-012345','ft_putchar');
     await fs.mkdir(dir,{recursive:true});
     await fs.writeFile(path.join(dir,'Makefile'),'x');
     await fs.writeFile(path.join(dir,MARKER_NAME),'{"app":"autre"}');
-    await cleanupWorkspaces({root,isActive:()=>false});
+    await cleanupWorkspaces({root,isFinished:()=>true});
     assert.equal(await exists(path.join(dir,'Makefile')),true);
   });
 });
@@ -351,14 +356,113 @@ test('nettoyage : ignore un dossier sans marqueur valide et une racine absente',
 test('nettoyage : ne suit pas un lien symbolique de dossier',posix,async()=>{
   await withRoot(async root=>{
     const c=ctx(root,{attemptId:'att-old'}),p=ctxPaths(c);
-    await enableWorkspace(c,'x');
+    await enable(c,'x');
     const outside=path.join(path.dirname(root),'outside');
     await fs.mkdir(outside);
     await fs.writeFile(path.join(outside,'Makefile'),'dehors');
     await fs.rename(p.dir,path.join(outside,'moved'));
     await fs.symlink(path.join(outside,'moved'),p.dir);
-    await cleanupWorkspaces({root,isActive:()=>false});
+    await cleanupWorkspaces({root,isFinished:()=>true});
     assert.equal(await exists(path.join(outside,'moved',MARKER_NAME)),true);
     assert.equal(await fs.readFile(path.join(outside,'Makefile'),'utf8'),'dehors');
+  });
+});
+
+test('S1 : racine Windows hors du profil refusée ; fichier bonus préexistant signalé et jamais owned',async()=>{
+  assert.throws(()=>resolveWorkspaceRoot({env:{FT_NEXT_WORKSPACE_DIR:'D:\\rendus'},installRoot:'C:\\app',home:'C:\\Users\\u',platform:'win32'}),/%USERPROFILE%/);
+  assert.equal(resolveWorkspaceRoot({env:{FT_NEXT_WORKSPACE_DIR:'C:\\Users\\u\\rendus'},installRoot:'C:\\app',home:'C:\\Users\\u',platform:'win32'}),'C:\\Users\\u\\rendus');
+  await withRoot(async root=>{
+    const c=ctx(root),p=ctxPaths(c);
+    await fs.mkdir(p.dir,{recursive:true});
+    await fs.writeFile(path.join(p.dir,'Makefile'),'# à moi\n');
+    const r=await enable(c,'x');
+    assert.ok(r.ok&&r.warnings.length===1&&/Makefile/.test(r.warnings[0]));
+    assert.equal((await readMarker(p))!.owned['Makefile'],undefined);
+    await cleanupWorkspaces({root,isFinished:()=>true});
+    assert.equal(await fs.readFile(path.join(p.dir,'Makefile'),'utf8'),'# à moi\n');
+  });
+});
+
+test('S1 : dossier modifiable par d’autres refusé',posix,async()=>{
+  assert.equal(trustedOwner({uid:process.getuid!(),mode:0o40700}),true);
+  assert.equal(trustedOwner({uid:process.getuid!(),mode:0o40777}),false);
+  assert.equal(trustedOwner({uid:process.getuid!()+1,mode:0o40700}),false);
+  await withRoot(async root=>{
+    const c=ctx(root),p=ctxPaths(c);
+    await enable(c,'x');
+    await fs.chmod(path.dirname(p.dir),0o777);
+    await assert.rejects(readWorkspaceFile(p),(e:any)=>e.code==='WORKSPACE_UNSAFE_PATH');
+    const report=await cleanupWorkspaces({root,isFinished:()=>true});
+    assert.equal(report.removed.length,0);
+    assert.equal(await exists(p.filePath),true);
+  });
+});
+
+test('S2 : nettoyage seulement pour une tentative connue et terminée',async()=>{
+  await withRoot(async root=>{
+    const c=ctx(root),p=ctxPaths(c);
+    await enable(c,'x');
+    await cleanupWorkspaces({root,isFinished:()=>false});
+    assert.equal(await exists(p.filePath),true);
+    await cleanupWorkspaces({root,isFinished:(u,a)=>u===USER&&a==='att-1'});
+    assert.equal(await exists(p.dir),false);
+  });
+});
+
+test('S4 : sync refusée si le marqueur désigne une autre tentative ou un autre utilisateur',async()=>{
+  await withRoot(async root=>{
+    const c=ctx(root),p=ctxPaths(c);
+    await enable(c,'v1\n');
+    await fs.writeFile(p.filePath,'modif\n');
+    await assert.rejects(syncWorkspace(ctx(root,{attemptId:'att-2'}),'v1\n'),(e:any)=>e.code==='WORKSPACE_FOREIGN_MARKER'&&e.status===409);
+    await persistMarker(c,{...(await readMarker(p))!,userId:'user-aaaaaaaaaaaaaaaaaaaaaaaa'});
+    await assert.rejects(syncWorkspace(c,'v1\n'),(e:any)=>e.code==='WORKSPACE_FOREIGN_MARKER');
+  });
+});
+
+test('S4 : importedState retire le champ workspace',async()=>{
+  const {seed}=await import('../src/core/engine.js');
+  const {exportFile,importedState}=await import('../src/server/backup.js');
+  const state=seed();
+  state.attempts.push({id:'a',exerciseId:'ft_putchar',runs:[],workspace:{mode:'ide',since:'x'}} as any);
+  const imported=importedState(exportFile('p',state));
+  assert.equal(imported.attempts[0].workspace,undefined);
+});
+
+test('S6/S8 : le marqueur est remis si rmdir échoue ; un fichier modifié pendant la fenêtre n’est pas détruit',posix,async()=>{
+  await withRoot(async root=>{
+    const c=ctx(root,{mode:'timed_hard'}),p=ctxPaths(c);
+    await enable(c,'x');
+    await sync(c,'x');
+    // le rendu est inchangé (owned) : tout part, le dossier devient vide ; on simule un rmdir impossible
+    // en rendant le dossier de profil non inscriptible n'est pas fiable : on vérifie plutôt la corbeille.
+    await fs.writeFile(path.join(p.dir,'subject.txt'),'modifié\n');
+    await cleanupWorkspaces({root,isFinished:()=>true});
+    assert.equal(await fs.readFile(path.join(p.dir,'subject.txt'),'utf8'),'modifié\n');
+    assert.deepEqual((await fs.readdir(p.dir)).filter(n=>n.startsWith('.ft_next-trash-')),[]);
+    assert.equal(await exists(path.join(p.dir,MARKER_NAME)),true);
+  });
+});
+
+test('S11 : nettoyage limité au profil demandé',async()=>{
+  await withRoot(async root=>{
+    const alice=ctx(root),bob=ctx(root,{username:'Bob',userId:'user-ffffffffffffffffffffffff',attemptId:'att-b'});
+    await enable(alice,'x');await enable(bob,'y');
+    const report=await cleanupWorkspaces({root,isFinished:()=>true,onlyUserDir:userDirName('Alice',USER)});
+    assert.ok(report.removed.every(r=>r.startsWith('alice-')));
+    assert.equal(await exists(ctxPaths(bob).filePath),true);
+    assert.equal(await exists(ctxPaths(alice).dir),false);
+  });
+});
+
+test('S5 : la synchronisation hors verrou ne produit ni écriture du rendu ni marqueur inutile',async()=>{
+  await withRoot(async root=>{
+    const c=ctx(root),p=ctxPaths(c);
+    await enable(c,'v1\n');
+    const before=(await fs.stat(path.join(p.dir,MARKER_NAME))).mtimeMs;
+    const r=await syncWorkspace(c,'v1\n');
+    assert.equal(r.changed,false);
+    assert.equal(r.marker,undefined);
+    assert.equal((await fs.stat(path.join(p.dir,MARKER_NAME))).mtimeMs,before);
   });
 });

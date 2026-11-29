@@ -1,5 +1,5 @@
 import {spawn as nodeSpawn,type ChildProcess,type SpawnOptions} from 'node:child_process';
-import {accessSync,constants as C,lstatSync,readFileSync,statSync} from 'node:fs';
+import {accessSync,closeSync,constants as C,fstatSync,lstatSync,openSync,readSync,statSync} from 'node:fs';
 import path from 'node:path';
 
 // Lancement d'un éditeur externe. Le serveur construit seul l'argv (chemins
@@ -16,14 +16,16 @@ export class LaunchError extends Error{
 }
 
 export type ConfigStat={isFile:boolean;uid:number;mode:number;size:number};
+export type ConfigFile={stat:ConfigStat;parent:{uid:number;mode:number}|null;read:()=>string;close:()=>void};
 export type LaunchDeps={
   platform:NodeJS.Platform;
   env:NodeJS.ProcessEnv;
   home:string;
   isExecutable:(file:string)=>boolean;
   spawn:(bin:string,argv:string[],options:SpawnOptions)=>ChildProcess;
-  statConfig:(file:string)=>ConfigStat|null;
-  readConfig:(file:string)=>string;
+  exists:(file:string)=>boolean;
+  // Ouvre editor.json : fstat et lecture sur le MÊME descripteur (pas de fenêtre entre contrôle et lecture).
+  openConfig:(file:string)=>ConfigFile|null;
   uid:number|null;
   graceMs?:number;
 };
@@ -39,11 +41,20 @@ export function realDeps():LaunchDeps{
       }catch{return false;}
     },
     spawn:(bin,argv,options)=>nodeSpawn(bin,argv,options),
-    statConfig:file=>{
-      try{const st=statSync(file);return {isFile:st.isFile(),uid:st.uid,mode:st.mode,size:st.size};}
+    exists:file=>{try{lstatSync(file);return true;}catch{return false;}},
+    openConfig:file=>{
+      let fd:number;
+      try{fd=openSync(file,C.O_RDONLY|(C.O_NONBLOCK??0));}
       catch(e:any){if(e.code==='ENOENT'||e.code==='ENOTDIR')return null;throw e;}
+      try{
+        const st=fstatSync(fd);
+        let parent:ConfigFile['parent']=null;
+        try{const ps=statSync(path.dirname(file));parent={uid:ps.uid,mode:ps.mode};}catch{/* contrôle ignoré */}
+        return {stat:{isFile:st.isFile(),uid:st.uid,mode:st.mode,size:st.size},parent,
+          read:()=>{const buf=Buffer.alloc(Math.min(st.size,CONFIG_LIMITS.fileBytes)+1);const n=readSync(fd,buf,0,buf.length,0);return buf.subarray(0,n).toString('utf8');},
+          close:()=>closeSync(fd)};
+      }catch(e){closeSync(fd);throw e;}
     },
-    readConfig:file=>readFileSync(file,'utf8'),
     uid:typeof process.getuid==='function'?process.getuid():null,
   };
 }
@@ -57,7 +68,7 @@ export function sanitizeEnv(env:NodeJS.ProcessEnv,platform:NodeJS.Platform=proce
   for(const [name,value] of Object.entries(env)){
     if(value===undefined)continue;
     const key=platform==='win32'?name.toUpperCase():name;
-    if(key.startsWith('FT_NEXT_')||STRIPPED.has(key))continue;
+    if(key.startsWith('FT_NEXT_')||STRIPPED.has(key)||/^(ELECTRON_|VSCODE_|NPM_)/i.test(name))continue;
     out[name]=value;
   }
   return out;
@@ -83,11 +94,12 @@ function extraDirs(deps:LaunchDeps){
 }
 // Sans `which` : on parcourt PATH puis des emplacements usuels. Sous Windows,
 // seuls les .exe sont acceptés (Node refuse .cmd/.bat sans shell).
-export function findExecutable(names:string[],deps:LaunchDeps,options:{parents?:boolean;absolute?:string[]}={}):string|null{
+export function findExecutable(names:string[],deps:LaunchDeps,options:{parents?:string[];absolute?:string[]}={}):string|null{
   const pl=pathLib(deps.platform);
   const win=deps.platform==='win32';
   const dirs=[...pathDirs(deps)];
-  if(options.parents)for(const dir of [...dirs])dirs.push(pl.dirname(dir));
+  // Le dossier parent d'une entrée PATH n'est cherché que si elle contient le lanceur (ex. bin\\code.cmd).
+  if(options.parents)for(const dir of [...dirs])if(options.parents.some(marker=>deps.exists(pl.join(dir,marker))))dirs.push(pl.dirname(dir));
   dirs.push(...extraDirs(deps));
   for(const absolute of options.absolute??[])if(pl.isAbsolute(absolute)&&deps.isExecutable(absolute))return absolute;
   for(const name of names){
@@ -103,14 +115,14 @@ export function findExecutable(names:string[],deps:LaunchDeps,options:{parents?:
 // ---------------------------------------------------------------- préréglages
 
 type Paths={dir:string;file:string};
-type Preset={id:PresetId;label:string;kind:'gui'|'terminal';linux:string[];win:string[];parents?:boolean;winAbsolute?:(env:NodeJS.ProcessEnv)=>string[];args:(p:Paths)=>string[]};
-const NO_MODELINE=(file:string)=>['--cmd','set nomodeline','--',file];
+type Preset={id:PresetId;label:string;kind:'gui'|'terminal';linux:string[];win:string[];parents?:string[];winAbsolute?:(env:NodeJS.ProcessEnv)=>string[];args:(p:Paths)=>string[]};
+const NO_MODELINE=(file:string)=>['--cmd','set nomodeline','--cmd','autocmd BufReadPre * setlocal nomodeline','--',file];
 const local=(env:NodeJS.ProcessEnv,...parts:string[])=>env.LOCALAPPDATA?[path.win32.join(env.LOCALAPPDATA,...parts)]:[];
 const programs=(env:NodeJS.ProcessEnv,...parts:string[])=>[env.ProgramFiles,env.PROGRAMFILES].filter((v,i,a):v is string=>!!v&&a.indexOf(v)===i).map(root=>path.win32.join(root,...parts));
 export const PRESETS:Preset[]=[
-  {id:'vscode',label:'VS Code',kind:'gui',linux:['code','com.visualstudio.code'],win:['Code.exe'],parents:true,
+  {id:'vscode',label:'VS Code',kind:'gui',linux:['code','com.visualstudio.code'],win:['Code.exe'],parents:['code.cmd'],
     winAbsolute:env=>[...local(env,'Programs','Microsoft VS Code','Code.exe'),...programs(env,'Microsoft VS Code','Code.exe')],args:p=>[p.dir,p.file]},
-  {id:'vscodium',label:'VSCodium',kind:'gui',linux:['codium','vscodium','com.vscodium.codium'],win:['VSCodium.exe'],parents:true,
+  {id:'vscodium',label:'VSCodium',kind:'gui',linux:['codium','vscodium','com.vscodium.codium'],win:['VSCodium.exe'],parents:['codium.cmd'],
     winAbsolute:env=>[...local(env,'Programs','VSCodium','VSCodium.exe'),...programs(env,'VSCodium','VSCodium.exe')],args:p=>[p.dir,p.file]},
   {id:'clion',label:'CLion',kind:'gui',linux:['clion','clion.sh','com.jetbrains.CLion'],win:['clion64.exe'],
     winAbsolute:env=>local(env,'Programs','CLion','bin','clion64.exe'),args:p=>[p.dir]},
@@ -127,7 +139,7 @@ export const PRESETS:Preset[]=[
 const presetById=(id:string)=>PRESETS.find(p=>p.id===id);
 function resolvePreset(preset:Preset,deps:LaunchDeps){
   const win=deps.platform==='win32';
-  return findExecutable(win?preset.win:preset.linux,deps,{parents:win&&preset.parents,absolute:win?preset.winAbsolute?.(deps.env):undefined});
+  return findExecutable(win?preset.win:preset.linux,deps,{parents:win?preset.parents:undefined,absolute:win?preset.winAbsolute?.(deps.env):undefined});
 }
 
 // -------------------------------------------------------------------- terminal
@@ -211,17 +223,21 @@ export function parseEditorConfig(raw:string,platform:NodeJS.Platform):EditorCon
 }
 export function loadEditorConfig(file:string,deps:LaunchDeps):ConfigLoad{
   const result=(config:EditorConfig|null,error:string|null):ConfigLoad=>({path:file,config,error});
+  let handle:ConfigFile|null=null;
   try{
-    const st=deps.statConfig(file);
-    if(!st)return result(null,null);
+    handle=deps.openConfig(file);
+    if(!handle)return result(null,null);
+    const {stat:st,parent}=handle;
     if(!st.isFile)return result(null,'editor.json n’est pas un fichier régulier.');
     if(st.size>CONFIG_LIMITS.fileBytes)return result(null,'editor.json est trop volumineux.');
     if(deps.platform!=='win32'){
       if(deps.uid!==null&&st.uid!==deps.uid)return result(null,'editor.json doit appartenir à l’utilisateur qui lance Ft_Next.');
       if(st.mode&0o022)return result(null,'editor.json est modifiable par d’autres comptes : retire ces droits (chmod go-w).');
+      if(parent&&((deps.uid!==null&&parent.uid!==deps.uid)||(parent.mode&0o022)))return result(null,'Le dossier de editor.json doit appartenir à ton compte et ne pas être modifiable par d’autres.');
     }
-    return result(parseEditorConfig(deps.readConfig(file),deps.platform),null);
+    return result(parseEditorConfig(handle.read(),deps.platform),null);
   }catch(e:any){return result(null,e?.message?String(e.message):'editor.json illisible.');}
+  finally{try{handle?.close();}catch{/* ignoré */}}
 }
 
 export function substitute(argv:string[],values:{file:string;dir:string;line?:number}){
@@ -264,6 +280,11 @@ function resolveCustomBin(name:string,deps:LaunchDeps):string|null{
 }
 function terminalLaunch(cmd:string[],paths:Paths,deps:LaunchDeps,configured?:string[]):Omit<LaunchSpec,'cwd'>{
   if(deps.platform==='win32'){
+    if(configured?.length){
+      const custom=detectTerminal(deps,configured);
+      if(!custom)throw new LaunchError('Le terminal indiqué dans editor.json est introuvable (.exe uniquement).','UNAVAILABLE');
+      return {bin:custom.bin,argv:custom.wrap(cmd,paths.dir),ignoreExit:false};
+    }
     const wt=findExecutable(['wt.exe'],deps);
     // wt découpe sur « ; » : on lance alors directement le programme dans une nouvelle console.
     if(wt&&!cmd.concat(paths.dir).some(part=>part.includes(';')))return {bin:wt,argv:['-w','new','nt','-d',paths.dir,...cmd],ignoreExit:false};

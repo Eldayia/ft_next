@@ -11,7 +11,7 @@ export async function peekAttempt(userId:string,attemptId:string):Promise<Attemp
  const r=await pool.query('SELECT data FROM learner_state WHERE user_id=$1',[userId]);
  return (r.rows[0]?.data?.attempts as Attempt[]|undefined)?.find(a=>a.id===attemptId);
 }
-export async function activeAttemptKeys():Promise<Set<string>>{
- const r=await pool.query("SELECT l.user_id,a->>'id' AS attempt_id FROM learner_state l,jsonb_array_elements(CASE WHEN jsonb_typeof(l.data->'attempts')='array' THEN l.data->'attempts' ELSE '[]'::jsonb END) a WHERE a->>'status'='active'");
+export async function finishedAttemptKeys():Promise<Set<string>>{
+ const r=await pool.query("SELECT l.user_id,a->>'id' AS attempt_id FROM learner_state l,jsonb_array_elements(CASE WHEN jsonb_typeof(l.data->'attempts')='array' THEN l.data->'attempts' ELSE '[]'::jsonb END) a WHERE a->>'status'='finished'");
  return new Set(r.rows.map(row=>`${row.user_id}/${row.attempt_id}`));
 }

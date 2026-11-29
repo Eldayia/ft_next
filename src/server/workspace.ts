@@ -21,7 +21,7 @@ const EXERCISE_ID=/^[a-z0-9_]{1,64}$/;
 const EXERCISE_FILE=/^[a-z0-9_]{1,64}\.c$/;
 const RESERVED_WINDOWS=/^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/;
 
-export type WorkspaceErrorCode='WORKSPACE_DIR_INVALID'|'WORKSPACE_UNSAFE_PATH'|'WORKSPACE_FILE_INVALID'|'WORKSPACE_IO';
+export type WorkspaceErrorCode='WORKSPACE_DIR_INVALID'|'WORKSPACE_UNSAFE_PATH'|'WORKSPACE_FILE_INVALID'|'WORKSPACE_FOREIGN_MARKER'|'WORKSPACE_IO';
 export class WorkspaceError extends Error{
   constructor(message:string,readonly code:WorkspaceErrorCode,readonly status=400){super(message);}
 }
@@ -43,9 +43,13 @@ export function userDirName(username:string,userId:string){
   const hex=/^user-([a-f0-9]{6})/.exec(userId)?.[1]??sha256(userId).slice(0,6);
   return `${slugify(username)}-${hex}`;
 }
-export function isInside(parent:string,child:string){
-  const rel=path.relative(parent,child);
-  return rel===''||(rel!=='..'&&!rel.startsWith('..'+path.sep)&&!path.isAbsolute(rel));
+export function isInside(parent:string,child:string,lib:typeof path=path){
+  const rel=lib.relative(parent,child);
+  return rel===''||(rel!=='..'&&!rel.startsWith('..'+lib.sep)&&!lib.isAbsolute(rel));
+}
+// POSIX : propriétaire = utilisateur courant et aucun droit d'écriture groupe/autres.
+export function trustedOwner(st:{uid:number|bigint;mode:number|bigint}){
+  return process.platform==='win32'||typeof process.getuid!=='function'||(Number(st.uid)===process.getuid()&&(Number(st.mode)&0o022)===0);
 }
 function realLoose(p:string):string{
   try{return realpathSync(p);}catch{
@@ -53,16 +57,19 @@ function realLoose(p:string):string{
     return parent===p?p:path.join(realLoose(parent),path.basename(p));
   }
 }
-export function resolveWorkspaceRoot(options:{env:NodeJS.ProcessEnv;installRoot:string;home:string}):string{
+export function resolveWorkspaceRoot(options:{env:NodeJS.ProcessEnv;installRoot:string;home:string;platform?:NodeJS.Platform}):string{
+  const win=(options.platform??process.platform)==='win32';
+  const lib=win?path.win32:path;
   const configured=options.env.FT_NEXT_WORKSPACE_DIR;
   let root:string;
   if(configured!==undefined&&configured!==''){
-    if(!path.isAbsolute(configured)||configured.includes('\0'))throw new WorkspaceError('FT_NEXT_WORKSPACE_DIR doit être un chemin absolu.','WORKSPACE_DIR_INVALID');
-    root=path.resolve(configured);
-  }else root=path.join(options.home,'ft_next_rendu');
-  const install=path.resolve(options.installRoot);
+    if(!lib.isAbsolute(configured)||configured.includes('\0'))throw new WorkspaceError('FT_NEXT_WORKSPACE_DIR doit être un chemin absolu.','WORKSPACE_DIR_INVALID');
+    root=lib.resolve(configured);
+    if(win&&!isInside(lib.resolve(options.home),root,lib))throw new WorkspaceError('Sous Windows, FT_NEXT_WORKSPACE_DIR doit rester dans le dossier utilisateur (%USERPROFILE%).','WORKSPACE_DIR_INVALID');
+  }else root=lib.join(options.home,'ft_next_rendu');
+  const install=lib.resolve(options.installRoot);
   for(const [a,b] of [[root,install],[realLoose(root),realLoose(install)]])
-    if(isInside(a,b)||isInside(b,a))throw new WorkspaceError('Le dossier des rendus ne peut ni contenir ni être contenu dans le dossier d’installation de Ft_Next.','WORKSPACE_DIR_INVALID');
+    if(isInside(a,b,lib)||isInside(b,a,lib))throw new WorkspaceError('Le dossier des rendus ne peut ni contenir ni être contenu dans le dossier d’installation de Ft_Next.','WORKSPACE_DIR_INVALID');
   return root;
 }
 
@@ -106,7 +113,9 @@ export async function confineDir(p:WorkspacePaths,create:boolean):Promise<string
       if(!rootStat)throw unsafe('Dossier des rendus introuvable après création.');
     }
     const realRoot=await fs.realpath(p.root);
-    if(!(await fs.stat(realRoot)).isDirectory())throw unsafe('La racine des rendus n’est pas un dossier.');
+    const realRootStat=await fs.stat(realRoot);
+    if(!realRootStat.isDirectory())throw unsafe('La racine des rendus n’est pas un dossier.');
+    if(!trustedOwner(realRootStat))throw unsafe('La racine des rendus doit appartenir à ton compte et ne pas être modifiable par d’autres : refusé.');
     let current=realRoot;
     for(const segment of [p.userDir,p.exerciseId]){
       current=path.join(current,segment);
@@ -117,6 +126,7 @@ export async function confineDir(p:WorkspacePaths,create:boolean):Promise<string
         st=await lstatOrNull(current);
       }
       if(!st||st.isSymbolicLink()||!st.isDirectory())throw unsafe('Un dossier des rendus est un lien ou n’est pas un dossier : refusé.');
+      if(!trustedOwner(st))throw unsafe('Un dossier des rendus n’appartient pas à ton compte ou est modifiable par d’autres : refusé.');
     }
     const real=await fs.realpath(current);
     const fold=(v:string)=>process.platform==='win32'?v.toLowerCase():v;
@@ -366,16 +376,20 @@ function readmeText(file:string,program:boolean){
   ].join('\n');
 }
 
-async function createBonus(dir:string,files:Record<string,string>):Promise<Record<string,string>>{
-  const created:Record<string,string>={};
+async function createBonus(dir:string,files:Record<string,string>,known:Record<string,string>):Promise<{created:Record<string,string>;warnings:string[]}>{
+  const created:Record<string,string>={},warnings:string[]=[];
   for(const [name,content] of Object.entries(files)){
     try{
       const fh=await fs.open(path.join(dir,name),'wx',0o600);
       try{await fh.writeFile(content,'utf8');}finally{await fh.close();}
       created[name]=sha256(Buffer.from(content,'utf8'));
-    }catch(e:any){if(e.code!=='EEXIST')throw e;}
+    }catch(e:any){
+      if(e.code!=='EEXIST')throw e;
+      // Un fichier préexistant que Ft_Next n'a pas créé est conservé, signalé, jamais « owned ».
+      if(!(name in known))warnings.push(`Le fichier « ${name} » existait déjà et n’a pas été créé par Ft_Next : il est conservé tel quel.`);
+    }
   }
-  return created;
+  return {created,warnings};
 }
 
 // -------------------------------------------------- orchestration par tentative
@@ -385,7 +399,7 @@ export const ctxPaths=(c:WorkspaceCtx)=>workspacePaths(c.root,{username:c.userna
 const markerFor=(c:WorkspaceCtx,lastHash:string,owned:Record<string,string>):Marker=>({app:'Ft_Next',v:1,userId:c.userId,attemptId:c.attemptId,exerciseId:c.exercise.id,file:c.exercise.expectedFiles[0],lastHash,owned});
 
 export type ConflictInfo={reason:'modified'|'no-marker'|'other-attempt'|'unreadable';size:number|null;mtimeMs:number|null;detail?:string;options:('keep-file'|'keep-app'|'cancel')[]};
-export type EnableResult={ok:true;code:string;backup:string|null}|{ok:false;conflict:ConflictInfo};
+export type EnableResult={ok:true;code:string;backup:string|null;warnings:string[];marker:Marker}|{ok:false;conflict:ConflictInfo};
 
 async function readForEnable(p:WorkspacePaths):Promise<DiskFile|UnreadableDisk>{
   try{return await readWorkspaceFile(p);}catch(e){
@@ -396,12 +410,26 @@ async function readForEnable(p:WorkspacePaths):Promise<DiskFile|UnreadableDisk>{
     throw e;
   }
 }
+// Sauvegarde exclusive de la version de l'application avant d'adopter le fichier du disque.
+async function backupAppVersion(p:WorkspacePaths,code:string,now:number):Promise<string>{
+  const dir=(await confineDir(p,true))!;
+  for(let n=0;n<50;n++){
+    const name=`${p.file}.ft_next-app-${backupStamp(now)}${n?`-${n}`:''}.bak`;
+    try{
+      const fh=await fs.open(path.join(dir,name),'wx',0o600);
+      try{await fh.writeFile(code,'utf8');}finally{await fh.close();}
+      return name;
+    }catch(e:any){if(e.code!=='EEXIST')throw ioError(e);}
+  }
+  throw new WorkspaceError('Impossible de choisir un nom de sauvegarde libre.','WORKSPACE_IO',500);
+}
+// Le marqueur n'est PAS écrit ici : l'appelant le persiste (persistMarker) après le COMMIT.
 export async function enableWorkspace(c:WorkspaceCtx,code:string,resolve?:'keep-file'|'keep-app',now=Date.now()):Promise<EnableResult>{
   const p=ctxPaths(c);
   const disk=await readForEnable(p);
   const marker=await readMarker(p);
   const decision=decideEnable(disk,marker,c.attemptId,code);
-  let finalCode=code,backup:string|null=null,lastHash:string,rawHash:string;
+  let finalCode=code,backup:string|null=null,lastHash:string,rawHash:string,adopted=false;
   if(decision.action==='conflict'){
     if(!resolve){
       const readable=!('unreadable' in disk)&&disk.exists;
@@ -410,7 +438,8 @@ export async function enableWorkspace(c:WorkspaceCtx,code:string,resolve?:'keep-
     }
     if(resolve==='keep-file'){
       if(!disk.exists||'unreadable' in disk)throw invalidFile('Le fichier du disque n’est pas lisible : choisis de garder la version de l’application.');
-      finalCode=disk.text;lastHash=disk.hash;rawHash=disk.rawHash;
+      backup=await backupAppVersion(p,code,now);
+      finalCode=disk.text;lastHash=disk.hash;rawHash=disk.rawHash;adopted=true;
     }else{
       backup=await backupWorkspaceFile(p,now);
       ({hash:lastHash,rawHash}=await writeWorkspaceFile(p,code));
@@ -422,27 +451,35 @@ export async function enableWorkspace(c:WorkspaceCtx,code:string,resolve?:'keep-
     lastHash=same.hash;rawHash=same.rawHash;
   }
   const dir=(await confineDir(p,true))!;
-  let bonus:Record<string,string>=Object.create(null);
-  try{bonus=await createBonus(dir,bonusFiles(c.exercise,c.mode));}catch(e){throw ioError(e);}
-  const owned:Record<string,string>={...(marker?.owned??{}),...bonus,[p.file]:rawHash};
+  const known=marker?.owned??{};
+  let bonus:{created:Record<string,string>;warnings:string[]};
+  try{bonus=await createBonus(dir,bonusFiles(c.exercise,c.mode),known);}catch(e){throw ioError(e);}
+  const owned:Record<string,string>={...known,...bonus.created};
+  if(adopted)delete owned[p.file];else owned[p.file]=rawHash;
   for(const name of Object.keys(owned))if(!OWNED_NAME.test(name))delete owned[name];
   if(Object.keys(owned).length>MAX_OWNED)throw new WorkspaceError('Trop de fichiers gérés dans le dossier.','WORKSPACE_IO',500);
-  await writeMarker(p,markerFor(c,lastHash,owned));
-  return {ok:true,code:finalCode,backup};
+  return {ok:true,code:finalCode,backup,warnings:bonus.warnings,marker:markerFor(c,lastHash,owned)};
 }
+export const persistMarker=(c:WorkspaceCtx,marker:Marker)=>writeMarker(ctxPaths(c),marker);
 
-export type SyncResult={changed:boolean;code:string;missing:boolean};
+export type SyncResult={changed:boolean;code:string;hash:string;missing:boolean;marker?:Marker};
+// Lecture seule côté disque hors marqueur : `marker` (à persister après COMMIT) n'est
+// renvoyé que s'il doit être mis à jour. Un marqueur d'une autre tentative/utilisateur interdit l'import.
 export async function syncWorkspace(c:WorkspaceCtx,currentCode:string):Promise<SyncResult>{
   const p=ctxPaths(c);
   const disk=await readWorkspaceFile(p);
-  if(!disk.exists)return {changed:false,code:currentCode,missing:true};
-  const changed=disk.hash!==hashText(currentCode);
+  if(!disk.exists)return {changed:false,code:currentCode,hash:hashText(currentCode),missing:true};
   const marker=await readMarker(p);
-  if(marker&&marker.attemptId===c.attemptId&&marker.userId===c.userId&&(marker.lastHash!==disk.hash||marker.owned[p.file]!==disk.rawHash)){
-    // Le marqueur n'est pas surveillé par l'IDE : pas d'écho vers l'éditeur.
-    await writeMarker(p,{...marker,lastHash:disk.hash,owned:{...marker.owned,[p.file]:disk.rawHash}}).catch(()=>{});
+  if(marker&&(marker.attemptId!==c.attemptId||marker.userId!==c.userId))
+    throw new WorkspaceError('Ce dossier appartient à une autre tentative : désactive puis réactive le mode IDE pour résoudre le conflit.','WORKSPACE_FOREIGN_MARKER',409);
+  const changed=disk.hash!==hashText(currentCode);
+  let update:Marker|undefined;
+  if(marker){
+    const owned=p.file in marker.owned?{...marker.owned,[p.file]:disk.rawHash}:marker.owned;
+    if(marker.lastHash!==disk.hash||owned[p.file]!==marker.owned[p.file])update={...marker,lastHash:disk.hash,owned};
   }
-  return {changed,code:changed?disk.text:currentCode,missing:false};
+  const code=changed?disk.text:currentCode;
+  return {changed,code,hash:hashText(code),missing:false,...(update?{marker:update}:{})};
 }
 
 export type PeekResult={dir:string;filePath:string;exists:boolean;size?:number;mtimeMs?:number;differs?:boolean;error?:string};
@@ -461,50 +498,65 @@ export async function peekWorkspace(c:WorkspaceCtx,currentCode:string):Promise<P
 // --------------------------------------------------------- nettoyage prudent
 
 export type CleanupReport={scanned:number;removed:string[];kept:{path:string;reason:string}[]};
-// Ne supprime que les fichiers `owned` inchangés d'une tentative terminée ou
-// inconnue, puis le marqueur et le dossier s'ils sont vides (rmdir, jamais rm -r).
-export async function cleanupWorkspaces(options:{root:string;isActive:(userId:string,attemptId:string)=>boolean|Promise<boolean>}):Promise<CleanupReport>{
+// Ne supprime que les fichiers `owned` inchangés d'une tentative EXISTANTE et terminée
+// (tentative inconnue : tout est conservé), puis le marqueur et le dossier s'ils sont
+// vides (rmdir, jamais récursif). Chaque fichier est d'abord renommé en corbeille locale,
+// son hash recalculé, puis supprimé ou restauré (fenêtre TOCTOU).
+export async function cleanupWorkspaces(options:{root:string;isFinished:(userId:string,attemptId:string)=>boolean|Promise<boolean>;onlyUserDir?:string}):Promise<CleanupReport>{
   const report:CleanupReport={scanned:0,removed:[],kept:[]};
   const rel=(full:string)=>path.relative(options.root,full)||'.';
   let realRoot:string;
   try{
     if(!await lstatOrNull(options.root))return report;
     realRoot=await fs.realpath(options.root);
+    if(!trustedOwner(await fs.stat(realRoot)))return report;
   }catch{return report;}
   const subdirs=async(dir:string)=>{
     const out:string[]=[];
     for(const entry of await fs.readdir(dir).catch(()=>[] as string[])){
       const full=path.join(dir,entry);
       const st=await lstatOrNull(full).catch(()=>null);
-      if(st&&st.isDirectory()&&!st.isSymbolicLink())out.push(full);
+      if(st&&st.isDirectory()&&!st.isSymbolicLink()&&trustedOwner(st))out.push(full);
     }
     return out;
   };
+  const removeIfUnchanged=async(dir:string,name:string,hash:string)=>{
+    const full=path.join(dir,name);
+    const st=await lstatOrNull(full);
+    if(!st||!st.isFile()||st.isSymbolicLink()||st.size>OWNED_MAX_BYTES)return;
+    const first=await readRegular(full,OWNED_MAX_BYTES,'trop volumineux');
+    if(!first||sha256(first.buf)!==hash)return;
+    const trash=path.join(dir,`.ft_next-trash-${randomBytes(6).toString('hex')}`);
+    await fs.rename(full,trash);
+    const again=await readRegular(trash,OWNED_MAX_BYTES,'trop volumineux').catch(()=>null);
+    if(again&&sha256(again.buf)===hash){await fs.unlink(trash);report.removed.push(rel(full));return;}
+    if(!await lstatOrNull(full))await fs.rename(trash,full);
+  };
   for(const userDir of await subdirs(realRoot)){
+    if(options.onlyUserDir!==undefined&&path.basename(userDir)!==options.onlyUserDir)continue;
     for(const dir of await subdirs(userDir)){
       if(report.scanned>=MAX_SCANNED_DIRS)return report;
       report.scanned++;
       const marker=await readMarkerIn(dir);
       if(!marker||marker.exerciseId!==path.basename(dir))continue;
-      if(await options.isActive(marker.userId,marker.attemptId)){report.kept.push({path:rel(dir),reason:'tentative en cours'});continue;}
+      if(!await options.isFinished(marker.userId,marker.attemptId)){report.kept.push({path:rel(dir),reason:'tentative en cours ou inconnue'});continue;}
       for(const [name,hash] of Object.entries(marker.owned)){
-        const full=path.join(dir,name);
-        try{
-          const st=await lstatOrNull(full);
-          if(!st)continue;
-          if(!st.isFile()||st.isSymbolicLink()||st.size>OWNED_MAX_BYTES)continue;
-          const raw=await readRegular(full,OWNED_MAX_BYTES,'trop volumineux');
-          if(raw&&sha256(raw.buf)===hash){await fs.unlink(full);report.removed.push(rel(full));}
-        }catch{/* conservé : traité comme fichier restant */}
+        try{await removeIfUnchanged(dir,name,hash);}catch{/* conservé : traité comme fichier restant */}
       }
       const rest=(await fs.readdir(dir).catch(()=>[] as string[])).filter(n=>n!==MARKER_NAME);
       if(rest.length){
         for(const name of rest)report.kept.push({path:rel(path.join(dir,name)),reason:marker.owned[name]?'modifié depuis la dernière synchronisation':'non géré par Ft_Next'});
         continue;
       }
+      const markerPath=path.join(dir,MARKER_NAME);
       try{
-        await fs.unlink(path.join(dir,MARKER_NAME));
-        await fs.rmdir(dir);
+        await fs.unlink(markerPath);
+        try{await fs.rmdir(dir);}
+        catch(e){
+          // Dossier verrouillé (EBUSY) ou rempli entre-temps : le marqueur est remis.
+          await writeAtomic(dir,MARKER_NAME,JSON.stringify(marker)).catch(()=>{});
+          throw e;
+        }
         report.removed.push(rel(dir));
         await fs.rmdir(userDir).catch(()=>{});
       }catch{report.kept.push({path:rel(dir),reason:'dossier non vidé'});}

@@ -26,6 +26,7 @@ export function importedState(file:unknown):LearnerState{
   for(const a of state.attempts){
     if(!isObject(a)||typeof a.id!=='string'||!known.has(a.exerciseId)||!Array.isArray(a.runs))throw fail('Sauvegarde Ft_Next invalide : une tentative référence un exercice inconnu.');
     a.running=false;
+    delete a.workspace;
   }
   for(const session of state.sessions){
     if(!isObject(session)||!Array.isArray(session.exerciseIds)||!Array.isArray(session.attemptIds)||!session.exerciseIds.every(id=>known.has(id)))throw fail('Sauvegarde Ft_Next invalide : une session référence un exercice inconnu.');
