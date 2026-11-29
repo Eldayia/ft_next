@@ -2,7 +2,7 @@ import express from 'express';
 import path from 'node:path';
 import {migrate,root} from './db.js';
 import {auth,identify} from './auth.js';
-import {routes} from './routes.js';
+import {routes,runWorkspaceCleanup} from './routes.js';
 import {createUpdateRouter,createUpdateChecker,currentVersion} from './updates.js';
 import {createLifecycle,instanceId,managedLaunch} from './lifecycle.js';
 import {createUpdateService,validJobId} from './update-service.js';
@@ -21,6 +21,11 @@ await migrate();
 // A checked update already drained every accepted runner/handler. Do not run
 // mutate()/clock reconciliation before the updater commits the new instance.
 if(!startJobId)for(const row of (await pool.query('SELECT user_id FROM learner_state')).rows){await mutate(row.user_id,s=>{for(const a of s.attempts)a.running=false;});}
+// Nettoyage prudent des dossiers d'atelier (lecture seule en base, hors requête).
+if(!startJobId)try{
+ const report=await runWorkspaceCleanup();
+ if(report.removed.length)console.log(`Rendus terminés nettoyés : ${report.removed.length} élément(s) supprimé(s).`);
+}catch(e:any){console.error('Nettoyage des dossiers de rendu ignoré :',e?.message);}
 const port=Number(process.env.FT_NEXT_PORT||process.env.NEXT_PORT||4318);
 if(!Number.isInteger(port)||port<1||port>65535)throw new Error('Port invalide (FT_NEXT_PORT / NEXT_PORT).');
 const app=express();

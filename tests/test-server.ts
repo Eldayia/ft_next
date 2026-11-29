@@ -1,20 +1,27 @@
 import {spawn, type ChildProcess} from 'node:child_process';
 import {createServer} from 'node:net';
 import {readFileSync} from 'node:fs';
+import {mkdtemp,rm} from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import {randomBytes} from 'node:crypto';
 import pg from 'pg';
 const root=path.resolve(import.meta.dirname,'..');
 
-type TestServer = {base:string; close:()=>Promise<void>};
+type TestServer = {base:string; close:()=>Promise<void>; workspaceDir:string; editorConfig:string};
+export type TestServerOptions = {env?:Record<string,string>};
 
-export async function startTestServer():Promise<TestServer> {
+export async function startTestServer(options:TestServerOptions={}):Promise<TestServer> {
   if (process.env.NEXT_URL) throw new Error('NEXT_URL externe incompatible avec le serveur de test isolé.');
   const {password}=JSON.parse(readFileSync(path.join(root,'.local/db.json'),'utf8'));
   const database='ft_next_test_'+randomBytes(12).toString('hex');
   const admin=new pg.Client({host:'127.0.0.1',port:54330,user:'next',database:'next',password});
   await admin.connect();
   let created=false;
+  // Jamais le vrai dossier personnel : rendus et editor.json vivent dans un dossier jetable.
+  const scratch=await mkdtemp(path.join(os.tmpdir(),'ft-next-test-'));
+  const workspaceDir=path.join(scratch,'rendu');
+  const editorConfig=path.join(scratch,'editor.json');
   let child:ChildProcess|undefined;
   let portServer:ReturnType<typeof createServer>|undefined;
   try {
@@ -31,7 +38,7 @@ export async function startTestServer():Promise<TestServer> {
     const output:string[]=[];
     child=spawn(process.execPath,['--import','tsx','src/server/index.ts'],{
       cwd:root,
-      env:{...process.env,NEXT_TEST_DATABASE:database,NEXT_PORT:String(port)},
+      env:{...process.env,...options.env,NEXT_TEST_DATABASE:database,NEXT_PORT:String(port),FT_NEXT_WORKSPACE_DIR:workspaceDir,FT_NEXT_EDITOR_CONFIG:editorConfig},
       stdio:['ignore','pipe','pipe'],
     });
     child.stdout?.on('data',b=>output.push(b.toString()));
@@ -62,8 +69,9 @@ export async function startTestServer():Promise<TestServer> {
             created=false;
           } finally {
             await admin.end();
+            await rm(scratch,{recursive:true,force:true});
           }
-        }};
+        },workspaceDir,editorConfig};
       } catch {}
       await new Promise(resolve=>setTimeout(resolve,100));
     }
@@ -76,6 +84,7 @@ export async function startTestServer():Promise<TestServer> {
     if(portServer?.listening) await new Promise<void>(resolve=>portServer!.close(()=>resolve()));
     if(created) await admin.query(`DROP DATABASE "${database}"`).catch(()=>{});
     await admin.end().catch(()=>{});
+    await rm(scratch,{recursive:true,force:true}).catch(()=>{});
     throw error;
   }
 }

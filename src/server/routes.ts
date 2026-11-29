@@ -1,6 +1,8 @@
 import {Router} from 'express';
 import {requireUser} from './auth.js';
-import {readState,mutate} from './store.js';
+import os from 'node:os';
+import path from 'node:path';
+import {readState,mutate,peekAttempt,activeAttemptKeys} from './store.js';
 import {exercises,exerciseById} from '../../content/exercises.js';
 import {skills} from '../../content/skills.js';
 import {startSession,nextSessionAttempt,finishSession,postMortem} from '../core/sessions.js';
@@ -11,6 +13,9 @@ import {runCode,sourceHash} from './runner.js';
 import {exportFile,importedState} from './backup.js';
 import type {LearnerState,Attempt,Mode} from '../core/types.js';
 import {trackHandler} from './lifecycle.js';
+import {root} from './db.js';
+import {resolveWorkspaceRoot,enableWorkspace,syncWorkspace,peekWorkspace,cleanupWorkspaces,confineDir,ctxPaths,type WorkspaceCtx} from './workspace.js';
+import {realDeps,loadEditorConfig,detectEditors,buildLaunch,launch,isEditorId,createRateLimiter,CONFIG_EXAMPLE} from './editor-launch.js';
 export const routes=Router();routes.use(requireUser);
 const fail=(message:string,status=400)=>Object.assign(new Error(message),{status});
 export function noSimulation(s:LearnerState){if(s.sessions.some(x=>x.kind==='simulation'&&!x.finishedAt))throw fail('Termine la simulation pour retrouver les aides et l’entraînement.');}
@@ -23,24 +28,107 @@ routes.get('/state',trackHandler(async(req,res)=>{res.json(snapshot(await readSt
 routes.post('/select',trackHandler(async(req,res)=>{const s=await readState(req.user!.id);noSimulation(s);res.json({exerciseId:choose(s,req.body.kind).id});}));
 routes.post('/attempts',trackHandler(async(req,res)=>{
  const modes:Mode[]=['free','timed_normal','timed_hard'];if(!modes.includes(req.body.mode))throw fail('Mode invalide.');
- const data=await mutate(req.user!.id,s=>{noSimulation(s);if(s.sessions.some(x=>!x.finishedAt))throw fail('Termine d’abord la session en cours.');const existing=s.attempts.find(a=>a.status==='active');if(existing)return {attempt:publicAttempt(s,existing),resumed:true};const a=startAttempt(s,exerciseById(req.body.exerciseId),req.body.mode);return {attempt:publicAttempt(s,a)};});res.json(data);
+ const data=await mutate(req.user!.id,s=>{noSimulation(s);if(s.sessions.some(x=>!x.finishedAt))throw fail('Termine d’abord la session en cours.');const existing=s.attempts.find(a=>a.status==='active');if(existing)return {attempt:publicAttempt(s,existing),resumed:true};const a=startAttempt(s,exerciseById(req.body.exerciseId),req.body.mode);return {attempt:publicAttempt(s,a)};});if(!(data as any).resumed)await runWorkspaceCleanup().catch(()=>{});res.json(data);
 }));
 routes.post('/attempts/:id/draft',trackHandler(async(req,res)=>{
  if(typeof req.body.code!=='string'||req.body.code.length>60000)throw fail('Le code doit contenir au maximum 60 000 caractères.');
- const saved=await mutate(req.user!.id,s=>{const a=attempt(s,req.params.id as string);if(a.status!=='active')return false;if(a.running)throw fail('Compilation en cours.');a.code=req.body.code;return true;});res.json({saved,finished:!saved});
+ const saved=await mutate(req.user!.id,s=>{const a=attempt(s,req.params.id as string);if(a.status!=='active')return false;if(a.workspace?.mode==='ide')throw fail('IDE_MODE',409);if(a.running)throw fail('Compilation en cours.');a.code=req.body.code;return true;});res.json({saved,finished:!saved});
 }));
 routes.post('/attempts/:id/help',trackHandler(async(req,res)=>{
  res.json(await mutate(req.user!.id,s=>{noSimulation(s);const a=active(s,req.params.id as string);if(a.mode==='timed_hard')throw fail('Aucune aide pendant le mode Hard.');const e=exerciseById(a.exerciseId);if(req.body.solution===true){a.helpLevel=5;a.firstHelpAt??=iso();event(s,'solution_requested',{attemptId:a.id});return {level:5,text:e.solution};}a.helpLevel=Math.min(4,a.helpLevel+1);a.firstHelpAt??=iso();event(s,'hint_requested',{attemptId:a.id,level:a.helpLevel});return {level:a.helpLevel,text:e.hints[a.helpLevel-1]};}));
 }));
 routes.post('/attempts/:id/run',trackHandler(async(req,res)=>{
- if(typeof req.body.code!=='string'||req.body.code.length>60000)throw fail('Code invalide.');
- const a=await mutate(req.user!.id,s=>{const a=active(s,req.params.id as string);if(a.running)throw fail('Une compilation est déjà en cours.');if(a.mode==='timed_hard'&&Date.now()>Date.parse(a.startedAt)+a.timeTargetSeconds!*1000)throw fail('Le délai Hard est terminé. Termine la tentative pour voir le bilan.');a.code=req.body.code;a.running=true;return a;});
+ // En mode IDE le fichier sur disque fait foi : body.code est ignoré.
+ const a=await mutate(req.user!.id,async s=>{const a=active(s,req.params.id as string);if(a.running)throw fail('Une compilation est déjà en cours.');if(a.mode==='timed_hard'&&Date.now()>Date.parse(a.startedAt)+a.timeTargetSeconds!*1000)throw fail('Le délai Hard est terminé. Termine la tentative pour voir le bilan.');
+  if(a.workspace?.mode==='ide')a.code=(await syncWorkspace(workspaceCtx(req,a),a.code)).code;
+  else{if(typeof req.body.code!=='string'||req.body.code.length>60000)throw fail('Code invalide.');a.code=req.body.code;}
+  a.running=true;return a;});
  try{const result=await runCode(exerciseById(a.exerciseId),a.code);result.sourceHash=sourceHash(a.code);const data=await mutate(req.user!.id,s=>{const current=attempt(s,a.id);current.running=false;current.runs.push(result);event(s,'code_run',{attemptId:a.id,runId:result.id,mode:a.mode,...(a.mode==='simulation'?{}:{correct:result.correct,category:result.category})});return publicAttempt(s,current);});res.json({attempt:data});
  }catch(e){await mutate(req.user!.id,s=>{attempt(s,a.id).running=false;});throw e;}
 }));
 routes.post('/attempts/:id/finish',trackHandler(async(req,res)=>{
- res.json(await mutate(req.user!.id,s=>{const a=attempt(s,req.params.id as string);if(a.status==='finished')return {attempt:publicAttempt(s,a)};if(a.running)throw fail('Compilation en cours.');if(!req.body.abandon&&a.runs.length&&a.runs.at(-1)?.sourceHash!==sourceHash(a.code))throw fail('Le code a changé : compile-le avant de terminer.');if(!a.runs.length&&!req.body.abandon)throw fail('Compile ton code avant de terminer, ou abandonne la tentative.');a.abandoned=!!req.body.abandon;finishAttempt(s,a,Date.now(),a.mode==='simulation');return {attempt:publicAttempt(s,a)};}));
+ res.json(await mutate(req.user!.id,async s=>{const a=attempt(s,req.params.id as string);if(a.status==='finished')return {attempt:publicAttempt(s,a)};if(a.running)throw fail('Compilation en cours.');
+  if(a.workspace?.mode==='ide'){try{a.code=(await syncWorkspace(workspaceCtx(req,a),a.code)).code;}catch(e){if(!req.body.abandon)throw e;}}
+  if(!req.body.abandon&&a.runs.length&&a.runs.at(-1)?.sourceHash!==sourceHash(a.code))throw fail('Le code a changé : compile-le avant de terminer.');if(!a.runs.length&&!req.body.abandon)throw fail('Compile ton code avant de terminer, ou abandonne la tentative.');a.abandoned=!!req.body.abandon;finishAttempt(s,a,Date.now(),a.mode==='simulation');return {attempt:publicAttempt(s,a)};}));
 }));
+
+// --- Atelier sur disque (mode IDE externe) -------------------------------------
+// Le client ne fournit jamais de chemin : tout est dérivé côté serveur.
+const editorConfigPath=()=>process.env.FT_NEXT_EDITOR_CONFIG?path.resolve(process.env.FT_NEXT_EDITOR_CONFIG):path.join(root,'.local/editor.json');
+const workspaceRoot=()=>resolveWorkspaceRoot({env:process.env,installRoot:root,home:os.homedir()});
+export function workspaceCtx(req:{user?:{id:string;username:string}},a:Attempt):WorkspaceCtx{
+ return {root:workspaceRoot(),userId:req.user!.id,username:req.user!.username,attemptId:a.id,mode:a.mode,exercise:exerciseById(a.exerciseId)};
+}
+export async function runWorkspaceCleanup(){
+ const active=await activeAttemptKeys();
+ return cleanupWorkspaces({root:workspaceRoot(),isActive:(userId,attemptId)=>active.has(`${userId}/${attemptId}`)});
+}
+async function workspaceView(c:WorkspaceCtx,a:Attempt){
+ const p=await peekWorkspace(c,a.code);
+ return {mode:a.workspace?.mode??'app',since:a.workspace?.since??null,dir:p.dir,file:p.filePath,fileName:c.exercise.expectedFiles[0],exists:p.exists,size:p.size??null,mtimeMs:p.mtimeMs??null,differs:p.differs??false,error:p.error??null};
+}
+const openLimiter=createRateLimiter();
+routes.get('/editors',trackHandler(async(req,res)=>{
+ const deps=realDeps(),load=loadEditorConfig(editorConfigPath(),deps);
+ let rootDir:string|null=null,rootError:string|null=null;
+ try{rootDir=workspaceRoot();}catch(e:any){rootError=e.message;}
+ res.json({editors:detectEditors(deps,load),config:{path:load.path,error:load.error,configured:!!load.config?.custom,example:CONFIG_EXAMPLE},workspaceRoot:rootDir,workspaceError:rootError});
+}));
+routes.get('/attempts/:id/workspace',trackHandler(async(req,res)=>{
+ const a=await peekAttempt(req.user!.id,req.params.id as string);if(!a)throw fail('Tentative introuvable.',404);
+ res.json(await workspaceView(workspaceCtx(req,a),a));
+}));
+routes.post('/attempts/:id/workspace',trackHandler(async(req,res)=>{
+ const {mode,resolve,code}=req.body;
+ if(mode!=='ide'&&mode!=='app')throw fail('Mode d’atelier invalide.');
+ if(resolve!==undefined&&resolve!=='keep-file'&&resolve!=='keep-app')throw fail('Résolution de conflit invalide.');
+ if(code!==undefined&&(typeof code!=='string'||code.length>60000))throw fail('Le code doit contenir au maximum 60 000 caractères.');
+ const out=await mutate(req.user!.id,async s=>{
+  const a=active(s,req.params.id as string);if(a.running)throw fail('Compilation en cours.');
+  const c=workspaceCtx(req,a);
+  if(mode==='ide'&&a.workspace?.mode!=='ide'){
+   if(typeof code==='string')a.code=code;
+   const r=await enableWorkspace(c,a.code,resolve);
+   if(!r.ok)return {conflict:r.conflict};
+   a.code=r.code;a.workspace={mode:'ide',since:iso()};
+   event(s,'workspace_ide_enabled',{attemptId:a.id,mode:a.mode});
+  }else if(mode==='app'&&a.workspace?.mode==='ide'){
+   // Import final depuis le disque ; `force` laisse quitter le mode IDE si le fichier est illisible.
+   try{a.code=(await syncWorkspace(c,a.code)).code;}catch(e){if(req.body.force!==true)throw e;}
+   a.workspace={mode:'app',since:iso()};
+  }
+  return {attempt:publicAttempt(s,a),workspace:await workspaceView(c,a)};
+ });
+ if('conflict' in out){res.status(409).json({error:'Le fichier sur le disque diffère de la version de l’application.',code:'WORKSPACE_CONFLICT',conflict:out.conflict});return;}
+ if(mode==='ide')await runWorkspaceCleanup().catch(()=>{});
+ res.json(out);
+}));
+routes.post('/attempts/:id/workspace/sync',trackHandler(async(req,res)=>{
+ res.json(await mutate(req.user!.id,async s=>{
+  const a=attempt(s,req.params.id as string);
+  if(a.workspace?.mode!=='ide'||a.status!=='active')return {mode:a.workspace?.mode??'app',changed:false,missing:false};
+  if(a.running)return {mode:'ide',changed:false,missing:false,busy:true};
+  const r=await syncWorkspace(workspaceCtx(req,a),a.code);
+  if(r.changed)a.code=r.code;
+  return {mode:'ide',changed:r.changed,missing:r.missing,...(r.changed?{code:r.code}:{})};
+ }));
+}));
+routes.post('/attempts/:id/workspace/open',trackHandler(async(req,res)=>{
+ const editor=req.body.editor;
+ if(!isEditorId(editor))throw fail('Éditeur inconnu.');
+ const a=await peekAttempt(req.user!.id,req.params.id as string);if(!a)throw fail('Tentative introuvable.',404);
+ if(a.status!=='active')throw fail('Cette tentative est terminée.');
+ if(a.workspace?.mode!=='ide')throw fail('Active d’abord le mode IDE.',409);
+ const p=ctxPaths(workspaceCtx(req,a)),dir=await confineDir(p,false);
+ if(!dir)throw fail('Dossier introuvable : réactive le mode IDE.',409);
+ const deps=realDeps();
+ const spec=buildLaunch(editor,{dir,file:path.join(dir,p.file)},deps,loadEditorConfig(editorConfigPath(),deps));
+ const taken=openLimiter.take();
+ if(!taken.ok)throw fail(`Trop de lancements d’éditeur : réessaie dans ${Math.ceil(taken.retryAfterMs/1000)} s.`,429);
+ await launch(spec,deps);
+ res.json({opened:true,editor});
+}));
+routes.post('/workspaces/cleanup',trackHandler(async(_req,res)=>{res.json(await runWorkspaceCleanup());}));
 
 routes.post('/sessions',trackHandler(async(req,res)=>{
  if(!['sprint','simulation'].includes(req.body.kind))throw fail('Type de session invalide.');
