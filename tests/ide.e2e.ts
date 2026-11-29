@@ -57,6 +57,28 @@ try{
   assert.equal(await page.getByLabel('Chemin du fichier sur disque').inputValue(),info.file);
   assert.ok(readdirSync(path.dirname(info.file)).includes('Makefile'));
 
+  // Lecture seule réelle : Tab, frappes et suppressions ne changent rien, ni en mode standard ni sous Emacs (C-k, C-w, C-y).
+  const frozen=await readCode(editor);
+  await editor.click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('ZZZ');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Delete');
+  assert.equal(await readCode(editor),frozen);
+  await page.evaluate(()=>localStorage.setItem('ft-next:editor',JSON.stringify({keymap:'emacs'})));
+  await page.reload();
+  await editor.waitFor();
+  await page.waitForTimeout(1000);
+  await editor.click();
+  await page.keyboard.press('Control+Home');
+  for(const chord of ['Control+k','Control+y','Control+w','Control+d'])await page.keyboard.press(chord);
+  await page.keyboard.type('EMACS');
+  assert.equal(await readCode(editor),frozen);
+  await page.evaluate(()=>localStorage.removeItem('ft-next:editor'));
+  await page.reload();
+  await editor.waitFor();
+
   // Le disque fait foi : une modification externe apparaît dans l'app, /draft refuse en mode IDE.
   writeFileSync(info.file,'/* depuis le disque */\n');
   await eventually(async()=>(await readCode(editor))==='/* depuis le disque */\n','synchronisation de 2 s');
@@ -82,6 +104,30 @@ try{
   await page.getByText('Sauvegardé',{exact:true}).first().waitFor();
   assert.match((await active()).code,/\/\* app \*\//);
 
+  // Deux onglets : l'onglet B active le mode IDE, A l'apprend à sa première sauvegarde, puis B quitte le mode IDE.
+  const tabB=await page.context().newPage();
+  tabB.on('pageerror',error=>errors.push(error.message));
+  await tabB.goto(page.url());
+  const editorB=tabB.getByLabel('Code C',{exact:true});
+  await editorB.waitFor();
+  await tabB.getByRole('button',{name:'Ouvrir dans mon IDE'}).click();
+  await tabB.getByRole('button',{name:'Activer sans ouvrir'}).click();
+  await tabB.getByText('Le fichier sur disque fait foi.').waitFor();
+  await page.bringToFront();
+  await editor.click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type('/* perdu */');
+  await page.getByText('Cet atelier est passé en mode IDE depuis un autre onglet.').waitFor();
+  await eventually(async()=>(await readCode(editor))===readFileSync(info.file,'utf8'),'contenu affiché = disque après adoption du mode IDE');
+  assert.doesNotMatch(await readCode(editor),/perdu/);
+  assert.equal(await editor.getAttribute('aria-readonly'),'true');
+  await tabB.getByRole('button',{name:'Revenir à l’éditeur intégré'}).click();
+  await eventually(async()=>(await workspace()).mode==='app','B a quitté le mode IDE');
+  await page.bringToFront();
+  await eventually(async()=>(await editor.getAttribute('aria-readonly'))===null,'A redevient modifiable');
+  assert.equal(await readCode(editor),(await active()).code);
+  await tabB.close();
+
   // Conflit : le disque a changé de son côté, l'app du sien. « Garder l'app » sauvegarde l'ancien fichier en .bak.
   writeFileSync(info.file,'/* version du disque en conflit */\n');
   await page.getByRole('button',{name:'Ouvrir dans mon IDE'}).click();
@@ -101,9 +147,13 @@ try{
   writeFileSync(info.file,'/* le disque gagne */\n');
   await page.getByRole('button',{name:'Ouvrir dans mon IDE'}).click();
   await page.getByRole('button',{name:'Activer sans ouvrir'}).click();
+  const appBefore=(await active()).code as string;
   await page.getByRole('button',{name:'Garder le fichier du disque'}).click();
   await eventually(async()=>(await readCode(editor))==='/* le disque gagne */\n','import du fichier du disque');
   assert.equal((await active()).code,'/* le disque gagne */\n');
+  const appBackups=readdirSync(folder).filter(name=>name.includes('.ft_next-app-')&&name.endsWith('.bak'));
+  assert.equal(appBackups.length,1,readdirSync(folder).join(','));
+  assert.equal(readFileSync(path.join(folder,appBackups[0]),'utf8'),appBefore);
   assert.equal((await workspace()).mode,'ide');
 
   // Terminer sans réussite fonctionne depuis le mode IDE.

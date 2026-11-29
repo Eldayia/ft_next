@@ -70,6 +70,19 @@ try{
   await page.getByRole('alert').filter({hasText:'Interceptée par le test.'}).waitFor();
   await page.unroute('**/api/attempts/*/run');
 
+  // Pendant la compilation l'éditeur est en lecture seule réelle : Tab, frappes et Retour arrière ne changent rien.
+  await page.route('**/api/attempts/*/run',async route=>{await new Promise(resolve=>setTimeout(resolve,1500));await route.fulfill({status:400,contentType:'application/json',body:JSON.stringify({error:'Retardée par le test.'})});});
+  await editor.click();
+  const before=await code();
+  await page.keyboard.press('Control+Enter');
+  await page.getByRole('button',{name:'Compilation…'}).waitFor();
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('QQQ');
+  await page.keyboard.press('Backspace');
+  assert.equal(await code(),before);
+  await page.getByRole('alert').filter({hasText:'Retardée par le test.'}).waitFor();
+  await page.unroute('**/api/attempts/*/run');
+
   // En-tête 42 : bouton puis raccourci, onze lignes de 80 colonnes, sans doublon.
   await settings(async p=>{await p.getByLabel('Login pour l’en-tête 42').fill('ada');await p.getByLabel('E-mail pour l’en-tête 42').fill('ada@student.42.fr');});
   await editor.click();
@@ -137,7 +150,29 @@ try{
   await page.keyboard.press('Control+Alt+h');
   assert.equal((await code()).split('\n')[0].length,80);
 
-  assert.deepEqual(errors,[]);
+  // Chunk de l'éditeur injoignable : la textarea de repli porte le label « Code C » et enregistre le brouillon.
+  const fallbackPage=await browser.newPage({viewport:{width:1440,height:1000}});
+  fallbackPage.on('pageerror',error=>errors.push(error.message));
+  await fallbackPage.route('**/assets/setup-*.js',route=>route.abort());
+  await fallbackPage.goto(server.base);
+  await fallbackPage.getByLabel('Ton blaze',{exact:true}).fill(username+'-repli');
+  await fallbackPage.getByRole('button',{name:'Entrer'}).click();
+  await fallbackPage.getByRole('heading',{name:/^Bonjour /}).waitFor();
+  await fallbackPage.getByRole('button',{name:'Apprendre',exact:true}).click();
+  await fallbackPage.getByRole('button',{name:'Entraînement'}).click();
+  await fallbackPage.getByRole('button',{name:/ft_putnbr/}).first().click();
+  await fallbackPage.getByRole('button',{name:/^Libre/}).click();
+  const textarea=fallbackPage.locator('textarea[aria-label="Code C"]');
+  await textarea.waitFor();
+  assert.equal(await fallbackPage.locator('.cm-editor').count(),0);
+  assert.match(await textarea.inputValue(),/ft_putnbr/);
+  await textarea.fill('/* repli */');
+  await textarea.press('Tab');
+  await fallbackPage.getByText('Sauvegardé',{exact:true}).first().waitFor();
+  const fallbackDraft=(await fallbackPage.evaluate(async()=>fetch('/api/state').then(r=>r.json()))).attempts.find((a:any)=>a.status==='active').code;
+  assert.match(fallbackDraft,/^\/\* repli \*\/\t$/);
+
+  assert.deepEqual(errors.filter(message=>!/Failed to fetch dynamically imported module|dynamically imported/.test(message)),[]);
   console.log('E2E éditeur OK : Tab, Ctrl+Entrée, brouillon, en-tête 42, préférences, Vim, Hard sans aides.');
 }finally{
   await browser?.close();

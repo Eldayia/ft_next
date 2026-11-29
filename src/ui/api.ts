@@ -61,7 +61,7 @@ export type EditorsResponse={editors:EditorInfo[];config:{path:string;error:stri
 export type WorkspaceView={mode:'ide'|'app';since:string|null;dir:string;file:string;fileName:string;exists:boolean;size:number|null;mtimeMs:number|null;differs:boolean;error:string|null};
 export type WorkspaceConflict={reason:'modified'|'no-marker'|'other-attempt'|'unreadable';size:number|null;mtimeMs:number|null;detail?:string;options:('keep-file'|'keep-app'|'cancel')[]};
 export type WorkspaceResolve='keep-file'|'keep-app';
-export type WorkspaceSync={mode:'ide'|'app';changed:boolean;missing:boolean;busy?:boolean;code?:string};
+export type WorkspaceSync={mode:'ide'|'app';code:string;hash:string;changed:boolean;missing?:boolean;busy?:boolean};
 export type WorkspaceCleanup={scanned:number;removed:string[];kept:{path:string;reason:string}[]};
 /** Un 409 WORKSPACE_CONFLICT lève une erreur portant `data.conflict` (options proposées à l'utilisateur). */
 export const workspaceConflict=(error:unknown):WorkspaceConflict|null=>(error as {data?:{code?:string;conflict?:WorkspaceConflict}})?.data?.code==='WORKSPACE_CONFLICT'?(error as {data:{conflict:WorkspaceConflict}}).data.conflict:null;

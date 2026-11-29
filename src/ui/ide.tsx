@@ -7,10 +7,14 @@ const COMMANDS:Partial<Record<EditorId,string>>={vscode:'code',vscodium:'codium'
 // Affichée seulement, jamais exécutée par Ft_Next.
 export function shellCommand(editor:EditorId,dir:string,file:string):string{
   const windows=/^[A-Za-z]:\\/.test(dir)||dir.includes('\\');
-  const quote=(value:string)=>windows?`"${value}"`:`'${value.replace(/'/g,`'\\''`)}'`;
-  const cd=windows?`cd /d ${quote(dir)}`:`cd ${quote(dir)}`;
   const command=COMMANDS[editor];
-  return command?`${cd} && ${command} ${quote(file)}`:cd;
+  // PowerShell : apostrophes doublées, `;` comme séparateur (le `&&` n'existe pas dans Windows PowerShell 5).
+  if(windows){
+    const ps=(value:string)=>`'${value.replace(/'/g,"''")}'`;
+    return `Set-Location -LiteralPath ${ps(dir)}${command?`; ${command} ${ps(file)}`:''}`;
+  }
+  const quote=(value:string)=>`'${value.replace(/'/g,`'\\''`)}'`;
+  return command?`cd ${quote(dir)} && ${command} ${quote(file)}`:`cd ${quote(dir)}`;
 }
 
 const size=(bytes:number|null)=>bytes===null?'taille inconnue':bytes<1024?`${bytes} o`:`${Math.round(bytes/1024)} Ko`;
@@ -31,7 +35,7 @@ export function ConflictNotice({conflict,onResolve,onCancel,busy}:{conflict:Work
       {options.includes('keep-app')&&<button disabled={busy} onClick={()=>onResolve('keep-app')}>Garder la version de l’application</button>}
       <button className="text-button" disabled={busy} onClick={onCancel}>Annuler</button>
     </div>
-    {options.includes('keep-app')&&<p className="footnote">« Garder la version de l’application » renomme l’ancien fichier en <code>.bak</code> dans le même dossier : rien n’est détruit.</p>}
+    <p className="footnote">Rien n’est détruit : « Garder la version de l’application » sauvegarde le fichier du disque dans un <code>.bak</code> du même dossier, « Garder le fichier du disque » y sauvegarde la version de l’application.</p>
   </div>;
 }
 

@@ -3,7 +3,7 @@ import {defaultKeymap,history,historyKeymap,indentLess,insertTab} from '@codemir
 import {cpp} from '@codemirror/lang-cpp';
 import {bracketMatching,foldGutter,foldKeymap,indentOnInput,indentUnit} from '@codemirror/language';
 import {search,searchKeymap} from '@codemirror/search';
-import {Annotation,Compartment,EditorState,Prec,type Extension} from '@codemirror/state';
+import {Annotation,Compartment,EditorState,Prec,Transaction,type Extension} from '@codemirror/state';
 import {EditorView,drawSelection,highlightActiveLineGutter,keymap,lineNumbers} from '@codemirror/view';
 import type {Keymap} from '../editor-prefs';
 import {hasHeader42,insertion42,refreshHeader42} from './header42';
@@ -91,10 +91,10 @@ export function createEditor(parent:HTMLElement,options:{doc:string;config:Edito
     indentUnit.of('\t'),EditorState.tabSize.of(4),EditorState.allowMultipleSelections.of(true),
     indentOnInput(),bracketMatching(),search({top:true}),cpp(),
     keymap.of([
-      {key:'Tab',run:insertTab,shift:indentLess},
+      {key:'Tab',run:view=>!view.state.readOnly&&insertTab(view),shift:indentLess},
       ...defaultKeymap,...historyKeymap,...searchKeymap,...foldKeymap,
     ]),
-    EditorState.transactionFilter.of(tr=>tr.docChanged&&!tr.annotation(remote)&&handlers().locked()?[]:tr),
+    EditorState.transactionFilter.of(tr=>tr.docChanged&&!tr.annotation(remote)&&(handlers().locked()||tr.startState.readOnly)?[]:tr),
     EditorView.updateListener.of(update=>{
       if(update.docChanged&&!update.transactions.some(tr=>tr.annotation(remote)))handlers().onChange(update.state.doc.toString());
     }),
@@ -122,7 +122,7 @@ export function createEditor(parent:HTMLElement,options:{doc:string;config:Edito
   return {
     setRemote(code){
       const change=minimalChange(view.state.doc.toString(),code);
-      if(change)view.dispatch({changes:change,annotations:[remote.of(true)]});
+      if(change)view.dispatch({changes:change,annotations:[remote.of(true),Transaction.addToHistory.of(false)]});
     },
     configure(next){
       const previous=current;

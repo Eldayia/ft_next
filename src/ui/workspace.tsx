@@ -129,7 +129,8 @@ function Editor({attempt:a,exercise:e,serverNow,busy,action,refresh,onBack,onNex
  async function persist(value:string,updateFlush=false){setSave('Enregistrement…');pending.current=pending.current.catch(()=>{}).then(()=>api('/attempts/'+a.id+'/draft',{code:value},{updateFlush})).then((d:any)=>{if(d.finished)setSave('Tentative terminée');else if(latest.current===value)setSave('Sauvegardé');}).catch((e:any)=>{if(e?.status===409&&(e.data?.error==='IDE_MODE'||e.message==='IDE_MODE')){void adoptIde();return;}setSave('Non enregistré : '+e.message);throw e;});await pending.current;}
  const ideRef=useRef(ide),busyRef=useRef(busy),syncing=useRef<Promise<void>|null>(null),openAfter=useRef<EditorId|null>(null),syncRef=useRef<(o?:{updateFlush?:boolean;strict?:boolean})=>Promise<void>>(async()=>{});
  ideRef.current=ide;busyRef.current=busy;
- function applyIdeCode(code:unknown){typedDrafts.delete(a.id);if(typeof code==='string'&&code!==latest.current){latest.current=code;editorRef.current?.setRemote(code);}}
+ // setRemote ne change rien si le document affiché est déjà identique : on l'appelle toujours.
+ function applyIdeCode(code:unknown){typedDrafts.delete(a.id);if(typeof code==='string'){latest.current=code;editorRef.current?.setRemote(code);}}
  // Un autre onglet a activé le mode IDE : le fichier sur disque fait foi, les frappes de cet onglet ne partent plus.
  async function adoptIde(){ideRef.current=true;setIde(true);setIdePanel(true);setIdeNotice('Cet atelier est passé en mode IDE depuis un autre onglet. Tes dernières frappes ici n’ont peut-être pas été enregistrées : le fichier sur disque fait foi.');setSave('Mode IDE');await syncNow();}
  function syncNow(options:{updateFlush?:boolean;strict?:boolean}={}):Promise<void>{
@@ -139,8 +140,9 @@ function Editor({attempt:a,exercise:e,serverNow,busy,action,refresh,onBack,onNex
   job=(async()=>{
    try{
     const r=await workspaceSync(a.id,{updateFlush:options.updateFlush});
-    if(r.mode==='app'){ideRef.current=false;setIde(false);setIdeNotice('Le mode IDE a été désactivé depuis un autre onglet.');return;}
-    if(r.changed&&typeof r.code==='string'){applyIdeCode(r.code);setSave('Synchronisé depuis le fichier');}
+    applyIdeCode(r.code);
+    if(r.mode==='app'){ideRef.current=false;setIde(false);setIdePanel(false);setIdeNotice('Le mode IDE a été désactivé depuis un autre onglet.');setSave('Sauvegardé');void refresh?.();return;}
+    if(r.changed)setSave('Synchronisé depuis le fichier');
     setIdeError(r.missing?'Le fichier est introuvable sur le disque. Réenregistre-le dans ton éditeur ou reviens à l’éditeur intégré.':'');setIdeForceable(false);
    }catch(err:any){setIdeError(err.message);setIdeForceable(true);if(options.strict)throw err;}
    finally{if(syncing.current===job)syncing.current=null;}
@@ -149,7 +151,7 @@ function Editor({attempt:a,exercise:e,serverNow,busy,action,refresh,onBack,onNex
  }
  syncRef.current=syncNow;
  const backgroundSaves=useRef(new Set<Promise<unknown>>());
- const flush=async(updateFlush=false)=>{if(timer.current){clearTimeout(timer.current);timer.current=null;}await pending.current.catch(()=>{});await Promise.allSettled([...backgroundSaves.current]);if(!finished){if(ideRef.current)await syncNow({updateFlush,strict:true});else await persist(latest.current,updateFlush);}};
+ const flush=async(updateFlush=false)=>{if(timer.current){clearTimeout(timer.current);timer.current=null;}await pending.current.catch(()=>{});await Promise.allSettled([...backgroundSaves.current]);if(!finished){if(ideRef.current){await syncing.current?.catch(()=>{});await syncNow({updateFlush,strict:true});}else await persist(latest.current,updateFlush);}};
  const updateEditor=useRef({finished,restricted,flush});
  updateEditor.current={finished,restricted,flush};
  useLayoutEffect(()=>registerUpdateParticipant({
@@ -191,7 +193,7 @@ function Editor({attempt:a,exercise:e,serverNow,busy,action,refresh,onBack,onNex
   await flush();
   try{
    const d=await workspaceEnable(a.id,{code:latest.current,resolve});
-   applyIdeCode(d.attempt.code);ideRef.current=true;setIde(true);setIdePanel(true);setIdeNotice('');
+   applyIdeCode(d.attempt.code);ideRef.current=true;setIde(true);setIdePanel(true);const warnings:unknown=(d as any).warnings??(d.workspace as any)?.warnings;setIdeNotice(Array.isArray(warnings)?warnings.filter(w=>typeof w==='string').join(' '):'');
    const target=openAfter.current;openAfter.current=null;
    if(target)await workspaceOpen(a.id,target).catch((err:any)=>setIdeError(err.message));
   }catch(err:any){const found=workspaceConflict(err);if(found){setConflict(found);return;}openAfter.current=null;throw err;}

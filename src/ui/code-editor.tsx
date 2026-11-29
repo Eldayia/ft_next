@@ -58,7 +58,7 @@ export function CodeEditor(props:CodeEditorProps){
       pendingRemote.current=null;
       controller.current=created;
       setState('ready');
-    }).catch(()=>{if(!cancelled)setState('failed');});
+    }).catch(()=>{if(!cancelled){setFallbackText(pendingRemote.current??latest.current.initial);pendingRemote.current=null;setState('failed');}});
     return()=>{cancelled=true;controller.current?.destroy();controller.current=null;};
   },[]);
 
