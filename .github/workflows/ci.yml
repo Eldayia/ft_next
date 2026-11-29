@@ -90,6 +90,8 @@ jobs:
           tests/editor-prefs.test.ts
           tests/editor-policy.test.ts
           tests/header42.test.ts
+          tests/workspace.test.ts
+          tests/editor-launch.test.ts
           tests/navigation.test.ts
           tests/release-packaging.test.ts
           tests/release-workflow.test.ts
