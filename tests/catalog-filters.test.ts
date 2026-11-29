@@ -39,8 +39,10 @@ test('niveaux : liste, filtre et groupes',()=>{
   const groups=groupByLevel(catalog,'rank02');
   assert.deepEqual(groups.map(g=>[g.level,ids(g.items)]),[[1,['ft_strlen','fizzbuzz']],[3,['ft_atoi_base']]]);
   assert.deepEqual(groupByLevel(catalog,'rank02',3).map(g=>g.level),[3]);
+  assert.deepEqual(groupByLevel(catalog,'historique').map(g=>[g.rank,g.level,ids(g.items)]),[['rank03',1,['get_next_line']],['rank04',1,['microshell']]]);
   assert.equal(groupTitle(2,20),'Niveau 2 · 20 exercices');
   assert.equal(groupTitle(1,1),'Niveau 1 · 1 exercice');
+  assert.equal(groupTitle(1,2,'rank04'),'Rank 04 · Niveau 1 · 2 exercices');
 });
 
 test('notions calculées depuis le catalogue',()=>{

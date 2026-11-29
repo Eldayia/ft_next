@@ -26,6 +26,27 @@ Le rangement suit les niveaux du pool d'examen public et non `difficulty` (table
 
 Les prototypes de `ft_atoi`, `ft_range`, `ft_rrange`, `ft_split`, `ft_list_remove_if` et `sort_int_tab` suivent ceux de l'examen (version 2).
 
+## Exam Rank 03 — pool actuel, niveaux 1 et 2 (8 sujets)
+
+Même principe que pour le Rank 02 : placements explicites dans `content/packs/rank03-*.ts`, énoncés, tests et solutions originaux (CC0). Les recoupements viennent de plusieurs dépôts publics d'entraînement ; ils décrivent des corpus communautaires, pas le contenu garanti d'un examen.
+
+- **Niveau 1 (3)** : `broken_gnl`, `ft_scanf`, `filter`.
+- **Niveau 2 (5)** : `n_queens`, `permutations`, `powerset`, `rip`, `tsp`.
+
+Choix : `ft_printf` et `get_next_line` (projets du tronc commun) ne sont pas proposés comme exercices ; `broken_gnl` (corriger un `get_next_line` fourni) et `ft_scanf` couvrent la même matière en examen.
+
+## Exam Rank 04 — pool actuel, niveaux 1 et 2 (5 sujets) et historique
+
+- **Niveau 1 (3)** : `ft_popen`, `picoshell`, `sandbox`.
+- **Niveau 2 (2)** : `argo`, `vbc`.
+- **Historique** : `microshell` (ancienne version du Rank 04, `main(argc, argv, envp)`).
+
+Les trois profils de simulation (Rank 02, 03, 04) tirent un sujet par niveau parmi les placements `current` du rang ; `microshell` et les sujets `legacy` n'y sont jamais tirés mais restent accessibles dans le catalogue (parcours « Historique », groupes « Rank 04 · Niveau 1 »).
+
+## Compte réel
+
+Le catalogue compte **95 exercices disponibles** : le catalogue historique (76) et 19 exercices de packs (5 de complément Rank 02, 8 Rank 03 dont `broken_gnl` et `ft_scanf`, 6 Rank 04 dont `microshell`).
+
 ## Piscine (11)
 
 `aff_a`, `ft_countdown`, `ft_print_numbers`, `hello`, `maff_alpha`, `aff_first_param`, `aff_last_param`, `maff_revalpha`, `only_a`, `only_z`, `aff_z`.

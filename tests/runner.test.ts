@@ -1,6 +1,6 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
 import {runCode} from '../src/server/runner.js';import {exerciseById} from '../content/exercises.js';
-import {forbiddenSymbols,judgeCase} from '../src/server/runner-plan.js';import type {Exercise,TestCase} from '../src/core/types.js';
+import {forbiddenSymbols,definedLibcSymbols,judgeCase} from '../src/server/runner-plan.js';import type {Exercise,TestCase} from '../src/core/types.js';
 test('runner isolé : réussite, sortie erronée, erreur de compilation, timeout, fonction interdite',async()=>{
  const e=exerciseById('ft_putchar');assert.equal((await runCode(e,e.solution)).correct,true);
  assert.equal((await runCode(e,'void ft_putchar(char c){(void)c;}')).category,'wrong_output');
@@ -42,6 +42,12 @@ test('runner v2 : defines et wrap de malloc',async()=>{
 test('runner v2 : flags et defines hors liste blanche refusés',async()=>{
  await assert.rejects(runCode(program({linkFlags:['-Wl,-rpath,/']}),'int main(void){return 0;}'),/linkFlag/);
  await assert.rejects(runCode(program({defines:{'X;rm':'1'}}),'int main(void){return 0;}'),/define/);
+});
+test('runner : un symbole de la libc défini par user.o est refusé',async()=>{
+ const e=exerciseById('ft_putchar');
+ const r=await runCode(e,'#include <unistd.h>\nssize_t write(int fd,const void*b,size_t n){(void)fd;(void)b;return (ssize_t)n;}\nvoid ft_putchar(char c){(void)c;}');
+ assert.equal(r.category,'forbidden_function');assert.match(r.compileOutput,/write/);
+ assert.deepEqual(definedLibcSymbols('0000 T dup2\n0000 T helper\n0000 T ft_putchar\n         U write\n',['ft_putchar']),['dup2']);
 });
 test('runner-plan : alias de symboles et verdicts',()=>{
  assert.deepEqual(forbiddenSymbols('U __errno_location\nU __isoc23_fscanf\nU __ctype_b_loc\nU malloc@GLIBC_2.2.5\nU system\n',['errno','fscanf','isspace','malloc']),['system']);

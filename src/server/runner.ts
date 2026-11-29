@@ -4,7 +4,7 @@ import path from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import {root} from './db.js';
 import {classify,iso} from '../core/engine.js';
-import {validateRunSpec,compileArgs,linkArgs,forbiddenSymbols,judgeCase,caseExecArgs} from './runner-plan.js';
+import {validateRunSpec,compileArgs,linkArgs,forbiddenSymbols,definedLibcSymbols,prototypeNames,judgeCase,caseExecArgs} from './runner-plan.js';
 import type {Exercise,Run} from '../core/types.js';
 import {podmanArgs} from '../../scripts/podman-target.mjs';
 export const sourceHash=(source:string)=>createHash('sha256').update(source).digest('hex');
@@ -29,7 +29,8 @@ export async function runCode(e:Exercise,source:string):Promise<Run>{
  const compile=await command(['exec',name,'timeout','12','cc',...compileArgs(e,'/input/prototype.h','/input/user.c','/work/user.o')]);
  if(compile.code!==0){result.category=compile.code===124?'timeout':classify(compile.err,compile.code,'','');result.compileOutput=compile.err||'La compilation a dépassé son délai.';return result;}
  const symbols=await command(['exec',name,'nm','-u','/work/user.o']);if(symbols.code!==0)throw new Error('Vérification des fonctions indisponible.');
- const forbidden=forbiddenSymbols(symbols.out,e.allowedFunctions);
+ const defined=await command(['exec',name,'nm','-g','--defined-only','/work/user.o']);if(defined.code!==0)throw new Error('Vérification des fonctions indisponible.');
+ const forbidden=[...forbiddenSymbols(symbols.out,e.allowedFunctions),...definedLibcSymbols(defined.out,prototypeNames(e.prototype))];
  if(forbidden.length){result.category='forbidden_function';result.compileOutput='Fonctions non autorisées : '+forbidden.join(', ');return result;}
  const link=await command(['exec',name,'timeout','12','cc',...linkArgs(e,'/work/user.o','/input/harness.c','/work/program')]);if(link.code!==0){result.category='compile_error';result.compileOutput=link.err;return result;}
  for(const t of e.testCases){const r=await command(caseExecArgs(name,t),4000,t.stdin);const v=judgeCase(t,r);result.cases.push({name:t.name,hidden:t.hidden,passed:v.passed,expected:t.expected,actual:r.out,stderr:r.err,exitCode:r.code,error:v.error});if(!v.passed&&!result.category)result.category=v.category??'runtime_error';if(r.code===124||r.code===137)break;}

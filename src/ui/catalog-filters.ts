@@ -11,7 +11,7 @@ export interface CatalogExercise{
 }
 export interface Filters{track?:Track;level?:number;notion?:string;kind?:ExerciseKind;state?:ExerciseState;query?:string}
 export interface FilterContext{skillTitle?:(id:string)=>string|undefined;attempts?:(exercise:CatalogExercise)=>number}
-export interface LevelGroup<E>{level:number;items:E[]}
+export interface LevelGroup<E>{level:number;items:E[];rank?:Track}
 
 export const KIND_LABELS:Record<ExerciseKind,string>={function:'Fonction',program:'Programme'};
 export const STATE_LABELS:Record<ExerciseState,string>={untried:'Non tenté',fragile:'À consolider','to-confirm':'À confirmer',stable:'Stable',due:'Révision due'};
@@ -72,15 +72,17 @@ export function levelsOf(list:readonly CatalogExercise[],track:Track):number[]{
 }
 
 // Groupes par niveau pour un parcours ; un exercice placé à plusieurs niveaux apparaît dans chacun.
+// Dans « Historique », les niveaux de plusieurs rangs coexistent : un groupe par rang et par niveau.
 export function groupByLevel<E extends CatalogExercise>(list:readonly E[],track:Track,level?:number):LevelGroup<E>[]{
-  const groups=new Map<number,E[]>();
+  const groups=new Map<string,{level:number;rank?:Track;items:E[]}>();
   for(const e of list)for(const p of placementsIn(e,track)){
     if(level&&p.level!==level)continue;
-    const items=groups.get(p.level)??[];
-    if(!items.includes(e))items.push(e);
-    groups.set(p.level,items);
+    const rank=track==='historique'&&p.track!=='fundamentals'?p.track:undefined,key=(rank??'')+':'+p.level;
+    const group=groups.get(key)??{level:p.level,rank,items:[]};
+    if(!group.items.includes(e))group.items.push(e);
+    groups.set(key,group);
   }
-  return [...groups.entries()].sort((a,b)=>a[0]-b[0]).map(([lvl,items])=>({level:lvl,items}));
+  return [...groups.entries()].sort((a,b)=>(a[1].rank??'').localeCompare(b[1].rank??'')||a[1].level-b[1].level).map(([,g])=>g.rank?g:{level:g.level,items:g.items});
 }
 
 export function notionsOf(list:readonly CatalogExercise[]):{name:string;count:number}[]{
@@ -89,7 +91,7 @@ export function notionsOf(list:readonly CatalogExercise[]):{name:string;count:nu
   return [...counts.entries()].sort((a,b)=>a[0].localeCompare(b[0],'fr')).map(([name,count])=>({name,count}));
 }
 
-export const groupTitle=(level:number,count:number)=>`Niveau ${level} · ${count} exercice${count>1?'s':''}`;
+export const groupTitle=(level:number,count:number,rank?:Track)=>`${rank?TRACK_LABELS[rank]+' · ':''}Niveau ${level} · ${count} exercice${count>1?'s':''}`;
 
 function placementName(p:ExamPlacement){
   const track=p.track==='fundamentals'?TRACK_LABELS.fondamentaux:TRACK_LABELS[p.track];

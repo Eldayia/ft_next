@@ -9,6 +9,18 @@ export type ExportFile={app:'Ft_Next';format:number;exportedAt:string;username:s
 const fail=(message:string)=>Object.assign(new Error(message),{status:400});
 const isObject=(v:unknown):v is Record<string,any>=>typeof v==='object'&&v!==null&&!Array.isArray(v);
 
+// Profil et données figées d'une session : toute valeur invalide est retirée, le score se rabat alors sur les points par position.
+const PROFILE_ID=/^[A-Za-z0-9._-]{1,64}$/;
+function normalizeProfileFields(session:Record<string,any>){
+  if(session.profileId!==undefined&&(typeof session.profileId!=='string'||!PROFILE_ID.test(session.profileId)))delete session.profileId;
+  const n=session.exerciseIds.length;
+  const levels=session.levels;
+  if(levels!==undefined&&!(Array.isArray(levels)&&levels.length===n&&levels.every((l:unknown)=>Number.isInteger(l)&&(l as number)>0&&(l as number)<100))){delete session.levels;delete session.levelPoints;}
+  const pts=session.levelPoints;
+  if(pts!==undefined&&(session.levels===undefined||!isObject(pts)||!Object.values(pts).every(v=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=1000)||!session.levels.every((l:number)=>l in pts)))delete session.levelPoints;
+  if(session.levelPoints===undefined)delete session.levels;
+}
+
 export function exportFile(username:string,state:LearnerState):ExportFile{
   return {app:'Ft_Next',format:EXPORT_FORMAT,exportedAt:new Date().toISOString(),username,state};
 }
@@ -29,6 +41,7 @@ export function importedState(file:unknown):LearnerState{
   }
   for(const session of state.sessions){
     if(!isObject(session)||!Array.isArray(session.exerciseIds)||!Array.isArray(session.attemptIds)||!session.exerciseIds.every(id=>known.has(id)))throw fail('Sauvegarde Ft_Next invalide : une session référence un exercice inconnu.');
+    normalizeProfileFields(session);
   }
   try{
     ensureSkillState(state);reconcileClocks(state);refresh(state);progress(state);

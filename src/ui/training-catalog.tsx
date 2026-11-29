@@ -52,7 +52,7 @@ export function TrainingCatalog({data,section,track:routeTrack,level:routeLevel,
       </div>
     </div>
     {!list.length?<div className="empty"><h2>{section==='revisions'?'Aucune révision due pour le moment.':'Aucun exercice dans cette sélection.'}</h2><p>{section==='revisions'?'Les échéances apparaîtront après tes premières tentatives.':'Essaie un autre filtre ou reprends ta prochaine étape.'}</p><button onClick={onNext}>Voir ma prochaine étape →</button></div>
-    :groups?groups.map(g=><section className="level-group" key={g.level} aria-label={`Niveau ${g.level}`}><h2 className="level-title">{groupTitle(g.level,g.items.length)}</h2>{cards(g.items)}</section>)
+    :groups?groups.map(g=><section className="level-group" key={(g.rank??'')+g.level} aria-label={`${g.rank?TRACK_LABELS[g.rank]+' · ':''}Niveau ${g.level}`}><h2 className="level-title">{groupTitle(g.level,g.items.length,g.rank)}</h2>{cards(g.items)}</section>)
     :cards(list)}
   </>;
 }

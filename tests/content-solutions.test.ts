@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {exercises} from '../content/exercises.js';
-import {validateRunSpec,compileArgs,linkArgs,forbiddenSymbols,judgeCase} from '../src/server/runner-plan.js';
+import {validateRunSpec,compileArgs,linkArgs,forbiddenSymbols,definedLibcSymbols,prototypeNames,judgeCase} from '../src/server/runner-plan.js';
 
 const hasCompiler=spawnSync('cc',['--version']).status===0;
 
@@ -26,6 +26,10 @@ test('chaque solution de référence compile et réussit tous ses tests',{skip:!
       assert.equal(result.status,0,exercise.id+': symboles illisibles');
       const forbidden=forbiddenSymbols(result.stdout,exercise.allowedFunctions);
       assert.deepEqual(forbidden,[],exercise.id+': fonctions non autorisées: '+forbidden.join(', '));
+      result=spawnSync('nm',['-g','--defined-only',path.join(dir,'user.o')],{encoding:'utf8'});
+      assert.equal(result.status,0,exercise.id+': symboles définis illisibles');
+      const shadowed=definedLibcSymbols(result.stdout,prototypeNames(exercise.prototype));
+      assert.deepEqual(shadowed,[],exercise.id+': symboles de la libc redéfinis: '+shadowed.join(', '));
       result=spawnSync('cc',linkArgs(exercise,path.join(dir,'user.o'),harness,program),{encoding:'utf8'});
       assert.equal(result.status,0,exercise.id+': harness non compilable\n'+result.stderr);
       for(const sample of exercise.testCases){

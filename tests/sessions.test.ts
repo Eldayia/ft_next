@@ -46,3 +46,26 @@ test('profils de rang : un sujet actuel par niveau, durée, score pondéré, san
   finishSession(s,r3);assert.throws(()=>startSession(s,'simulation',Date.now(),()=>0,'inconnu'));
   for(const p of examProfiles.filter(x=>x.track))assert.deepEqual(p.levels,[...new Set(p.levels)].sort((a,b)=>a-b));
 });
+
+test('un profil inconnu ou renommé ne bloque jamais la clôture ni le score',()=>{
+  const s=seed(),t=Date.now(),sim=startSession(s,'simulation',t,()=>0,'next-rank03-v1');
+  assert.deepEqual(sim.levels,[1,2]);assert.equal(sim.levelPoints?.[1],sim.levelPoints?.[2]);
+  sim.profileId='next-rank03-v2';
+  assert.doesNotThrow(()=>reconcileClocks(s,t+sim.timeTargetSeconds*1000+1));
+  assert.ok(sim.finishedAt);assert.equal(sim.score,0);
+  assert.equal(simulationScore({...sim,profileId:'inconnu'},sim.exerciseIds.map((id,i)=>({exerciseId:id,correct:i===1}))),50);
+  const old={...sim,levels:undefined,levelPoints:undefined,profileId:'inconnu'};
+  assert.doesNotThrow(()=>simulationScore(old,sim.exerciseIds.map(id=>({exerciseId:id,correct:true}))));
+  assert.equal(simulationScore(old,sim.exerciseIds.map(id=>({exerciseId:id,correct:true}))),100);
+});
+test('import : profileId et données figées sont normalisés',async()=>{
+  const {importedState,exportFile}=await import('../src/server/backup.js');
+  const s=seed(),sim=startSession(s,'simulation',Date.now(),()=>0,'next-rank03-v1');
+  const roundtrip=(patch:(x:any)=>void)=>{const f=structuredClone(exportFile('u',s));patch(f.state.sessions[0]);return importedState(f).sessions[0];};
+  assert.equal(roundtrip(x=>{x.profileId={a:1};}).profileId,undefined);
+  assert.equal(roundtrip(x=>{x.profileId='../x y';}).profileId,undefined);
+  assert.equal(roundtrip(x=>{x.profileId='next-rank03-v2';}).profileId,'next-rank03-v2');
+  const bad=roundtrip(x=>{x.levels=['a'];});assert.equal(bad.levels,undefined);assert.equal(bad.levelPoints,undefined);
+  assert.equal(roundtrip(x=>{x.levelPoints={1:'x',2:1};}).levelPoints,undefined);
+  assert.deepEqual(roundtrip(()=>{}).levels,sim.levels);
+});

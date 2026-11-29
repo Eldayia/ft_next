@@ -109,7 +109,7 @@ export function SessionView({session:s,data,busy,action,refresh,Editor,onBack,on
       <button className="text-button back" onClick={onBack}>← Retour aux sessions</button>
       <p className="eyebrow">{sim?'LE CHRONO EST TERMINÉ':'UNE SÉQUENCE DE PLUS'}</p>
       <h1>{sim?'Bilan de simulation':'Bilan du Sprint'}</h1>
-      {sim&&<p className="pill session-profile">{(data.examProfiles??[]).find((p:any)=>p.id===(s.profileId??data.examProfile.id))?.title??data.examProfile.title}</p>}
+      {sim&&<p className="pill session-profile">{(data.examProfiles??[]).find((p:any)=>p.id===(s.profileId??data.examProfile.id))?.title??s.profileId??data.examProfile.title}</p>}
       <div className="progress-summary">
         <div>
           <small>{sim?'Score du profil local':'Bases automatisées dans cette session'}</small>
