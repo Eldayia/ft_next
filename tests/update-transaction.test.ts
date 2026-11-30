@@ -17,7 +17,7 @@ import {SERVICE_FILES, serviceFingerprint, createUpdateJob, updateUpdateJob, aba
 
 const platform = process.platform === 'win32' ? 'win32-x64' : process.platform === 'darwin' ? 'darwin-arm64' : 'linux-x64';
 const temp = async () => {
-  const parent = process.platform === 'win32' ? tmpdir() : '/tmp/opencode';
+  const parent = process.platform === 'linux' ? '/tmp/opencode' : tmpdir();
   await mkdir(parent, {recursive: true});
   return mkdtemp(path.join(parent, 'ft-next-transaction-'));
 };
