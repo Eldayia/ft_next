@@ -1,5 +1,5 @@
 import { createWriteStream } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -30,7 +30,9 @@ const download = async (url, file) => {
 };
 // bsdtar would otherwise add AppleDouble "._*" entries for extended attributes.
 const tarEnv = { ...process.env, COPYFILE_DISABLE: '1' };
-const work = await mkdtemp(path.join(os.tmpdir(), 'ft-next-package-macos-'));
+// macOS tmpdir lives under /var -> /private/var: the staging checks refuse
+// any linked ancestor, so work from the resolved location.
+const work = await mkdtemp(path.join(await realpath(os.tmpdir()), 'ft-next-package-macos-'));
 const stage = path.join(work, 'Ft_Next');
 try {
   // Packaging always rebuilds the UI; never silently ship a stale or absent dist/.

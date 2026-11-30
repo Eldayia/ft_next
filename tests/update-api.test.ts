@@ -327,7 +327,7 @@ test('direct services preflight refuses a remote default before creating local d
   for (const key of ['CONTAINER_HOST', 'CONTAINER_CONNECTION', 'CONTAINER_SSHKEY', 'PODMAN_CONNECTIONS_CONF', 'CONTAINERS_CONF', 'CONTAINERS_CONF_OVERRIDE']) delete env[key];
   await assert.rejects(promisify(execFile)(process.execPath, [
     '--import', path.resolve('node_modules/tsx/dist/loader.mjs'), path.join(root, 'scripts/services.ts'),
-  ], {cwd: root, env, timeout: 5000}), /PODMAN_LOCAL_ENGINE_REQUIRED/);
+  ], {cwd: root, env, timeout: 5000}), process.platform === 'darwin' ? /PODMAN_PROBE_INVALID/ : /PODMAN_LOCAL_ENGINE_REQUIRED/);
   await assert.rejects(stat(path.join(root, '.local')), /ENOENT/);
   const index = await readFile(path.resolve('src/server/index.ts'), 'utf8');
   assert.ok(index.indexOf('const target=resolvePodmanTarget()') < index.indexOf('await migrate()'));

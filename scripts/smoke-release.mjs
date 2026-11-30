@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
-import {access, chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile} from 'node:fs/promises';
+import {access, chmod, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile} from 'node:fs/promises';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import os from 'node:os';
@@ -203,7 +203,8 @@ async function main() {
   check(args.length === 2 && args[0] === '--metadata-dir' && args[1], 'Usage: node scripts/smoke-release.mjs --metadata-dir DIR');
   const input = await readMetadata(path.resolve(args[1]));
   check(input.meta.platform === `${process.platform}-${process.arch}`, 'Smoke must run on the native target platform');
-  const work = await mkdtemp(path.join(os.tmpdir(), 'Ft Next smoke espaces é '));
+  // Resolved: macOS tmpdir is under the /var -> /private/var link, refused by tree checks.
+  const work = await mkdtemp(path.join(await realpath(os.tmpdir()), 'Ft Next smoke espaces é '));
   try {
     const extracted = path.join(work, 'archive extraite');
     await mkdir(extracted);

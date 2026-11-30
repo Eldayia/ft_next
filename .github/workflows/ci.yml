@@ -72,6 +72,10 @@ jobs:
       - run: npm ci
       - run: npm run build
       - name: Run portable unit tests (no database or Podman)
+        # macOS: the default TMPDIR is under the /var -> /private/var link, which
+        # the packaging/update tree checks refuse by design. Windows ignores it.
+        env:
+          TMPDIR: ${{ runner.temp }}
         run: >-
           node --import tsx --test
           tests/catalog.test.ts

@@ -157,7 +157,7 @@ const shellQuote = value => `'${value.replaceAll("'", "'\\''")}'`;
 const xml = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 export function macosAppBundle(target, version = '0') {
   return {
-    executable: ['#!/bin/sh', `exec /bin/sh ${shellQuote(path.join(target, 'launch-desktop.sh'))}`, ''].join('\n'),
+    executable: ['#!/bin/sh', `exec /bin/sh ${shellQuote(path.posix.join(target, 'launch-desktop.sh'))}`, ''].join('\n'),
     infoPlist: [
       '<?xml version="1.0" encoding="UTF-8"?>',
       '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
