@@ -20,7 +20,9 @@ const files = new Set([
   'launch.sh', 'launch-desktop.sh', 'launch.cmd', 'launch-desktop.cmd', 'bootstrap.mjs', 'install.sh', 'Install-Ft_Next.ps1', 'Install-Ft_Next.cmd',
   'README.md', 'PROJECT_STATUS.md', 'LICENSE', 'NODE-LICENSE', 'THIRD-PARTY-LICENSES.json',
 ]);
-const platforms = new Set(['linux-x64', 'win32-x64']);
+const platforms = new Set(['linux-x64', 'win32-x64', 'darwin-arm64']);
+// Linux and macOS payloads share the POSIX layout (runtime/bin/node, launch.sh).
+const posix = platform => platform !== 'win32-x64';
 const forbidden = name => /^(?:\.local|\.git|\.gitmodules|\.gitignore|\.gitattributes|\.github|\.npmrc|\.env(?:\..*)?)$/i.test(name);
 const absent = error => error?.code === 'ENOENT';
 
@@ -54,6 +56,7 @@ async function refuseCheckout(directory) {
 
 export function defaultInstallTarget(platform, env = process.env, home = os.homedir()) {
   if (platform === 'linux-x64') return path.join(home, '.local', 'share', 'ft_next');
+  if (platform === 'darwin-arm64') return path.join(home, 'Library', 'Application Support', 'Ft_Next');
   if (platform === 'win32-x64' && env.LOCALAPPDATA)
     return path.join(env.LOCALAPPDATA, 'Ft_Next');
   throw new Error('Plateforme non prise en charge ou LOCALAPPDATA absent.');
@@ -74,9 +77,9 @@ async function validatePayload(source, platform) {
   if (release.name !== 'Ft_Next' || release.platform !== platform)
     throw new Error(`Payload Ft_Next incompatible : plateforme attendue ${platform}.`);
   const required = [
-    platform === 'linux-x64' ? 'runtime/bin/node' : 'runtime/node.exe',
-    platform === 'linux-x64' ? 'launch.sh' : 'launch.cmd',
-    platform === 'linux-x64' ? 'launch-desktop.sh' : 'launch-desktop.cmd',
+    posix(platform) ? 'runtime/bin/node' : 'runtime/node.exe',
+    posix(platform) ? 'launch.sh' : 'launch.cmd',
+    posix(platform) ? 'launch-desktop.sh' : 'launch-desktop.cmd',
     'bootstrap.mjs', 'scripts/supervisor.mjs', 'scripts/update-core.mjs',
     'scripts/install-managed.mjs', 'package.json', 'dist/index.html',
     'src/server/index.ts', 'node_modules/tsx/dist/loader.mjs',
@@ -148,6 +151,31 @@ export function linuxDesktopEntry(target) {
   ].join('\n');
 }
 
+// Minimal, unsigned application bundle created locally (never quarantined): it
+// only hands over to the stable launch-desktop.sh of the installation.
+const shellQuote = value => `'${value.replaceAll("'", "'\\''")}'`;
+const xml = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+export function macosAppBundle(target, version = '0') {
+  return {
+    executable: ['#!/bin/sh', `exec /bin/sh ${shellQuote(path.join(target, 'launch-desktop.sh'))}`, ''].join('\n'),
+    infoPlist: [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+      '<plist version="1.0">', '<dict>',
+      '  <key>CFBundleDevelopmentRegion</key><string>fr</string>',
+      '  <key>CFBundleExecutable</key><string>Ft_Next</string>',
+      '  <key>CFBundleIdentifier</key><string>com.ft_next.training</string>',
+      '  <key>CFBundleName</key><string>Ft_Next</string>',
+      '  <key>CFBundleDisplayName</key><string>Ft_Next</string>',
+      '  <key>CFBundlePackageType</key><string>APPL</string>',
+      `  <key>CFBundleShortVersionString</key><string>${xml(String(version))}</string>`,
+      '  <key>LSMinimumSystemVersion</key><string>12.0</string>',
+      '  <key>LSUIElement</key><true/>',
+      '</dict>', '</plist>', '',
+    ].join('\n'),
+  };
+}
+
 export function windowsShortcutScript(target, folders) {
   const quote = text => `'${text.replaceAll("'", "''")}'`;
   return [
@@ -213,6 +241,36 @@ async function createShortcuts(target, platform, options) {
         warnings.push(`Raccourci non créé (${destination}) : ${error.message}. Lancer ${path.join(target, 'launch-desktop.sh')}.`);
       }
     }
+  } else if (platform === 'darwin-arm64') {
+    const applications = options.applicationsDirectory ?? path.join(home, 'Applications');
+    const destination = path.join(applications, 'Ft_Next.app');
+    let temporary;
+    try {
+      // Never overwrite a user's existing application bundle.
+      if (await exists(destination)) {
+        warnings.push(`Application existante conservée : ${destination}. Lancer ${path.join(target, 'launch-desktop.sh')}.`);
+        return warnings;
+      }
+      await mkdir(applications, { recursive: true });
+      temporary = await mkdtemp(path.join(applications, '.Ft_Next-'));
+      let version;
+      try { version = JSON.parse(await readFile(path.join(target, 'release.json'), 'utf8')).version; } catch {}
+      const bundle = macosAppBundle(target, version);
+      await mkdir(path.join(temporary, 'Contents', 'MacOS'), { recursive: true });
+      const plist = await open(path.join(temporary, 'Contents', 'Info.plist'), 'wx', 0o644);
+      try { await plist.writeFile(bundle.infoPlist); } finally { await plist.close(); }
+      const executable = await open(path.join(temporary, 'Contents', 'MacOS', 'Ft_Next'), 'wx', 0o755);
+      try { await executable.writeFile(bundle.executable); } finally { await executable.close(); }
+      await chmod(path.join(temporary, 'Contents', 'MacOS', 'Ft_Next'), 0o755);
+      await chmod(temporary, 0o755);
+      if (await exists(destination)) throw new Error('application apparue pendant la création');
+      await rename(temporary, destination);
+      temporary = undefined;
+    } catch (error) {
+      warnings.push(`Application non créée (${destination}) : ${error.message}. Lancer ${path.join(target, 'launch-desktop.sh')}.`);
+    } finally {
+      if (temporary) await rm(temporary, { recursive: true, force: true });
+    }
   } else {
     if (process.platform !== 'win32') return ['Raccourcis Windows non créés : un hôte Windows natif est requis.'];
     // EncodedCommand avoids cmd.exe interpolation and preserves Unicode/quotes.
@@ -236,7 +294,9 @@ export function prerequisiteMessages(platform) {
   } else {
     messages.push('Podman détecté. Le lanceur vérifiera son moteur et sa configuration avant de démarrer les services.');
   }
-  if (platform === 'win32-x64') {
+  if (platform === 'darwin-arm64') {
+    messages.push('macOS : Podman fonctionne dans une machine virtuelle locale (podman machine). La créer une fois avec « podman machine init » ; une machine arrêtée est démarrée au lancement, mais aucune machine ne sera créée, renommée ou réparée par cet installateur.');
+  } else if (platform === 'win32-x64') {
     const wsl = spawnSync('wsl.exe', ['--status'], { timeout: 5000, windowsHide: true });
     if (wsl.status !== 0)
       messages.push('WSL2 absent ou non prêt. Configurer WSL2 et une machine Podman autorisée avant le lancement ; aucune machine ne sera créée, renommée ou réparée par cet installateur.');
@@ -253,7 +313,7 @@ export function prerequisiteMessages(platform) {
  */
 export async function installManaged(options) {
   const { platform = `${process.platform}-${process.arch}` } = options;
-  if (!platforms.has(platform)) throw new Error('Installation disponible uniquement sur Linux x64 et Windows x64.');
+  if (!platforms.has(platform)) throw new Error('Installation disponible uniquement sur Linux x64, Windows x64 et macOS Apple Silicon.');
   const source = await realpath(path.resolve(options.source));
   if (!(await stat(source)).isDirectory()) throw new Error('Le payload source doit être un répertoire.');
   const requestedTarget = path.resolve(options.target ?? defaultInstallTarget(platform, options.env, options.home));
@@ -306,7 +366,7 @@ export async function installManaged(options) {
   try {
     stage = await mkdtemp(path.join(path.dirname(target), '.ft-next-install-'));
     await copyPayload(source, stage, options.copyFile);
-    if (platform === 'linux-x64') {
+    if (posix(platform)) {
       await chmod(path.join(stage, 'launch.sh'), 0o755);
       await chmod(path.join(stage, 'launch-desktop.sh'), 0o755);
       if (await exists(path.join(stage, 'install.sh'))) await chmod(path.join(stage, 'install.sh'), 0o755);
@@ -370,7 +430,7 @@ async function main(args) {
     } else throw new Error(`Argument inconnu : ${arg}`);
   }
   const platform = `${process.platform}-${process.arch}`;
-  if (!platforms.has(platform)) throw new Error('Hôte requis : Linux x64 ou Windows x64 natif.');
+  if (!platforms.has(platform)) throw new Error('Hôte requis : Linux x64, Windows x64 ou macOS Apple Silicon natif.');
   let log;
   if (logFile) {
     const destination = await canonical(logFile);
@@ -393,7 +453,7 @@ async function main(args) {
     await report(`Ft_Next installé : ${result.target}\nMises à jour : même lanceur supervisé que le portable ; aucun ancien lanceur source.`);
     for (const warning of result.warnings) await report(warning, true);
     for (const message of prerequisiteMessages(platform)) await report(message);
-    await report(`Lancement manuel : ${path.join(result.target, platform === 'linux-x64' ? 'launch.sh' : 'launch.cmd')} (s'exécute en arrière-plan ; bouton « Quitter Ft_Next » dans l'interface, ou scripts/supervisor.mjs --stop)`);
+    await report(`Lancement manuel : ${path.join(result.target, posix(platform) ? 'launch.sh' : 'launch.cmd')} (s'exécute en arrière-plan ; bouton « Quitter Ft_Next » dans l'interface, ou scripts/supervisor.mjs --stop)`);
     await report('Ne pas déplacer cette racine après le premier lancement. .local et les volumes persistants doivent être conservés.');
   } catch (error) {
     if (log) {

@@ -15,7 +15,7 @@ import {SERVICE_FILES, serviceFingerprint, createUpdateJob, updateUpdateJob, aba
   stageUpdateJob, readUpdateJob, updatePaths, prepareUpdateHandoff, cancelUpdateHandoff,
   applyStagedUpdate, recoverPendingUpdate, atomicJSON, acquireHelperLock, readActiveUpdateJob, startUpdatedSupervisor} from '../scripts/update-core.mjs';
 
-const platform = process.platform === 'win32' ? 'win32-x64' : 'linux-x64';
+const platform = process.platform === 'win32' ? 'win32-x64' : process.platform === 'darwin' ? 'darwin-arm64' : 'linux-x64';
 const temp = async () => {
   const parent = process.platform === 'win32' ? tmpdir() : '/tmp/opencode';
   await mkdir(parent, {recursive: true});

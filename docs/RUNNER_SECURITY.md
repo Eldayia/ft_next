@@ -15,7 +15,7 @@ Le runner utilise Podman avec :
 - workspaces temporaires ;
 - timeout de compilation et d'exécution.
 
-Le code est monté en lecture seule dans le conteneur. Le runner ne possède aucun secret PostgreSQL.
+Le code est monté en lecture seule dans le conteneur. Sous Linux, le montage est réétiqueté SELinux (`ro,Z`) ; sous Windows et macOS, il traverse le partage de fichiers de la machine Podman locale, sans réétiquetage (`ro`). Le runner ne possède aucun secret PostgreSQL.
 
 Les sorties sont plafonnées et les workspaces sont supprimés après chaque Run.
 

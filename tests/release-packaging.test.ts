@@ -360,3 +360,27 @@ test('smoke Linux réel : Node copié dans le runtime lance tsx sans les shims .
   await assert.rejects(lstat(path.join(stage, 'node_modules/.bin')), { code: 'ENOENT' });
   await assert.rejects(lstat(path.join(stage, 'node_modules/typescript')), { code: 'ENOENT' });
 });
+
+test('le packager macOS refuse tout hôte autre que macOS arm64 avant build, réseau ou sortie', {
+  skip: process.platform === 'darwin' && process.arch === 'arm64',
+}, async t => {
+  const output = await mkdtemp(path.join(os.tmpdir(), 'ft next refused macos '));
+  t.after(() => rm(output, { recursive: true, force: true }));
+  const result = spawnSync(process.execPath, [path.join(repo, 'scripts', 'package-macos.mjs')], {
+    encoding: 'utf8', timeout: 10000, env: { ...process.env, OUTPUT_DIR: output, PATH: '' },
+  });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /macOS Apple Silicon \(arm64\) natif|Packaging portable indisponible/);
+  assert.deepEqual(await readdir(output), []);
+  const script = await readFile(path.join(repo, 'scripts', 'package-macos.mjs'), 'utf8');
+  assert.match(script, /const release = 'v22\.23\.5';/);
+  assert.match(script, /SHASUMS256\.txt officiel/);
+  assert.match(script, /'--no-mac-metadata'/);
+  assert.match(script, /COPYFILE_DISABLE: '1'/);
+});
+
+test('macOS : bundle de mise à jour et paquet portable partagent la disposition POSIX', () => {
+  assert.ok(requiredApplicationFiles('darwin-arm64').includes('runtime/bin/node'));
+  assert.ok(!requiredApplicationFiles('darwin-arm64').includes('runtime/node.exe'));
+  assert.throws(() => requiredApplicationFiles('darwin-x64' as any), /UNSUPPORTED_PLATFORM/);
+});

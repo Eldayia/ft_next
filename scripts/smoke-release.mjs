@@ -25,7 +25,7 @@ export function windowsSetupArguments({target, logFile}) {
 }
 
 async function assertExcluded(payload, installed = false) {
-  for (const relative of [...(installed ? [] : ['.local']), '.git', '.github', '.npmrc', '.env', 'tests', 'release', 'scripts/package-linux.mjs', 'scripts/package-windows.mjs']) {
+  for (const relative of [...(installed ? [] : ['.local']), '.git', '.github', '.npmrc', '.env', 'tests', 'release', 'scripts/package-linux.mjs', 'scripts/package-windows.mjs', 'scripts/package-macos.mjs']) {
     await lstat(path.join(payload, relative)).then(() => { throw new Error(`Excluded source shipped: ${relative}`); }, error => {
       if (error.code !== 'ENOENT') throw error;
     });
@@ -75,7 +75,7 @@ async function isolatedEnvironment(work, runtimeOnly) {
   }
   env.FT_NEXT_UPDATE_CHECK = '0';
   env.PATH = '';
-  if (!runtimeOnly && process.platform === 'linux') {
+  if (!runtimeOnly && (process.platform === 'linux' || process.platform === 'darwin')) {
     const blocked = path.join(work, 'blocked commands');
     await mkdir(blocked, {recursive: true});
     for (const command of ['node', 'npm', 'npx', 'podman', 'curl', 'wget']) {
@@ -100,7 +100,7 @@ export async function smokePayload({payload, meta, work, installed = false, bund
     'scripts/update-helper.mjs', 'scripts/supervisor.mjs', 'scripts/podman-target.mjs',
   ])
     await access(path.join(payload, name));
-  const node = path.join(payload, 'runtime', ...(meta.platform === 'linux-x64' ? ['bin', 'node'] : ['node.exe']));
+  const node = path.join(payload, 'runtime', ...(meta.platform === 'win32-x64' ? ['node.exe'] : ['bin', 'node']));
   // No launchers, server, services or application-local state are touched.
   // A completely empty PATH proves imports use this payload's Node and tsx.
   const probe = [
@@ -147,7 +147,7 @@ async function smokeInstallation({directory, names, meta, work}) {
   const optionalList = directory => readdir(directory).then(names => names.sort()).catch(error => {
     if (error.code === 'ENOENT') return null; throw error;
   });
-  if (meta.platform === 'linux-x64') {
+  if (meta.platform !== 'win32-x64') {
     result = await exec('/bin/sh', [installer, '--target', target, '--no-shortcuts'], {env, timeout: 120_000, maxBuffer: 8 * 1024 ** 2});
   } else {
     // Windows known folders ignore HOME/APPDATA environment overrides. Audit
@@ -178,8 +178,10 @@ async function smokeInstallation({directory, names, meta, work}) {
   // Windows initialises per-user OS folders for any child process (profile
   // AppData, Microsoft\…). Tolerate exactly those top-level entries on Windows;
   // everything else, and anything named Ft_Next at any depth, is pollution.
+  // macOS frameworks may likewise create HOME/Library for any process.
   const osEntries = process.platform === 'win32'
-    ? {USERPROFILE: ['AppData'], APPDATA: ['Microsoft'], LOCALAPPDATA: ['Microsoft']} : {};
+    ? {USERPROFILE: ['AppData'], APPDATA: ['Microsoft'], LOCALAPPDATA: ['Microsoft']}
+    : process.platform === 'darwin' ? {HOME: ['Library']} : {};
   for (const key of ['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME']) {
     const tree = await readdir(env[key], {recursive: true});
     const message = `Offline installer polluted ${key} (${env[key]}):\n${tree.join('\n') || '(empty)'}`;
@@ -200,7 +202,7 @@ async function main() {
   const args = process.argv.slice(2);
   check(args.length === 2 && args[0] === '--metadata-dir' && args[1], 'Usage: node scripts/smoke-release.mjs --metadata-dir DIR');
   const input = await readMetadata(path.resolve(args[1]));
-  check(input.meta.platform === `${process.platform}-x64` && process.arch === 'x64', 'Smoke must run on the native target platform');
+  check(input.meta.platform === `${process.platform}-${process.arch}`, 'Smoke must run on the native target platform');
   const work = await mkdtemp(path.join(os.tmpdir(), 'Ft Next smoke espaces é '));
   try {
     const extracted = path.join(work, 'archive extraite');

@@ -256,3 +256,16 @@ test('Windows : terminal.argv d’editor.json est pris en compte (.exe uniquemen
   const missing:ConfigLoad={path:'x',error:null,config:{terminal:['C:\\Tools\\absent.exe']}};
   assert.throws(()=>spec('nvim',d,missing,WPATHS),(e:any)=>e.code==='UNAVAILABLE');
 });
+
+test('macOS : outils des bundles .app (système puis ~/Applications) et Homebrew',()=>{
+  const mac=(executables:string[]):LaunchDeps=>{const set=new Set(executables);
+    return {platform:'darwin',env:{PATH:'/usr/bin:/bin'},home:'/Users/u',isExecutable:f=>set.has(f),
+      spawn:()=>{throw new Error('aucun vrai processus dans ces tests');},exists:f=>set.has(f),openConfig:()=>null,uid:501};};
+  const d=mac(['/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code','/Users/u/Applications/Zed.app/Contents/MacOS/cli',
+    '/opt/homebrew/bin/nvim','/opt/homebrew/bin/kitty']);
+  assert.deepEqual(spec('vscode',d),['/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code',PATHS.dir,PATHS.file]);
+  assert.deepEqual(spec('zed',d),['/Users/u/Applications/Zed.app/Contents/MacOS/cli',PATHS.dir,PATHS.file]);
+  assert.equal(spec('nvim',d)[0],'/opt/homebrew/bin/kitty');
+  const available=Object.fromEntries(detectEditors(d,NONE).map(e=>[e.id,e.available]));
+  assert.equal(available.vscode,true);assert.equal(available.sublime,false);assert.equal(available.nvim,true);
+});

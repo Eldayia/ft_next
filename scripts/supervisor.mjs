@@ -42,7 +42,7 @@ export async function stopSupervisedChild(child, graceMs = 5000) {
 }
 export function openSupervisorBrowser(url) {
   // Never pass a URL through cmd.exe's command-string parser.
-  const command = process.platform === 'win32' ? 'rundll32.exe' : 'xdg-open';
+  const command = process.platform === 'win32' ? 'rundll32.exe' : process.platform === 'darwin' ? '/usr/bin/open' : 'xdg-open';
   const args = process.platform === 'win32' ? ['url.dll,FileProtocolHandler', url] : [url];
   const child = spawn(command, args, {stdio: 'ignore', detached: true, windowsHide: true});
   child.on('error', error => console.warn(`Ouvre ${url} (${error.message}).`)); child.unref();
@@ -391,8 +391,13 @@ export class LaunchError extends Error {
   constructor(code, {logPath, tail = []} = {}) { super(code); this.code = code; this.logPath = logPath; this.tail = tail; }
 }
 const markup = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+// AppleScript source is constant: title and message are passed as argv items.
+export const MACOS_ALERT_SCRIPT = ['on run argv', 'display alert (item 1 of argv) message (item 2 of argv) as critical', 'end run'];
 function notifyCommands(title, message, platform) {
-  if (platform === 'linux' || platform === 'darwin') return [
+  if (platform === 'darwin') return [
+    {command: '/usr/bin/osascript', args: [...MACOS_ALERT_SCRIPT.flatMap(line => ['-e', line]), title, message]},
+  ];
+  if (platform === 'linux') return [
     // notify-send and kdialog interpret markup in the body; zenity is told not to.
     {command: 'notify-send', args: ['-a', 'Ft_Next', '-u', 'critical', '--', title, markup(message)], wait: true},
     {command: 'zenity', args: ['--error', '--no-markup', '--title', title, '--text', message]},

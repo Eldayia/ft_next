@@ -43,7 +43,7 @@ export function assertVersion(version) {
     throw new Error('INVALID_VERSION');
 }
 export function assertPlatform(platform) {
-  if (platform !== 'linux-x64' && platform !== 'win32-x64') throw new Error('UNSUPPORTED_PLATFORM');
+  if (!['linux-x64', 'win32-x64', 'darwin-arm64'].includes(platform)) throw new Error('UNSUPPORTED_PLATFORM');
 }
 export function validateBundlePath(value) {
   if (typeof value !== 'string' || !value || Buffer.byteLength(value) > 1024 ||

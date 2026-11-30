@@ -10,9 +10,9 @@ function check(condition, message) {
 const powershell = () => path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 
 export async function extractPortable({archive, destination, platform}) {
-  check(platform === `${process.platform}-x64` && process.arch === 'x64', 'Native payload smoke required');
+  check(platform === `${process.platform}-${process.arch}`, 'Native payload smoke required');
   const source = path.resolve(archive);
-  if (platform === 'linux-x64') {
+  if (platform !== 'win32-x64') {
     const listing = (await exec('/usr/bin/tar', ['-tzf', source], {maxBuffer: 16 * 1024 ** 2})).stdout;
     const entries = listing.trimEnd().split('\n');
     check(entries.length > 1 && entries.every(name => {

@@ -386,6 +386,19 @@ function captureNotify(platform: string, failFirst: string[] = []) {
   return {calls, spawnImpl, run: (title: string, message: string) => defaultNotify({title, message, spawnImpl, platform})};
 }
 
+test('macOS alert: constant AppleScript, title and message only as argv items', async () => {
+  const title = 'Ft_Next n’a pas pu démarrer', message = 'Code : X" & (do shell script "rm -rf ~") & "\nJournal : /Users/a b/supervisor.log';
+  const {calls, run} = captureNotify('darwin');
+  assert.equal(await run(title, message), true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].command, '/usr/bin/osascript');
+  assert.deepEqual(calls[0].args.slice(-2), [title, message]);
+  const script = calls[0].args.slice(0, -2);
+  assert.deepEqual(script.filter((_, i) => i % 2 === 0), ['-e', '-e', '-e']);
+  assert.ok(script.every(part => !part.includes('rm -rf') && !part.includes(title)));
+  assert.equal(calls[0].options.shell, undefined);
+});
+
 test('Windows MessageBox script embeds neither the title nor the message (both travel through the environment)', async () => {
   const title = 'Ft_Next n’a pas pu démarrer', message = "Code : X'; Remove-Item -Recurse C:\\ ; '\nJournal : C:\\a b\\supervisor.log";
   const {calls, run} = captureNotify('win32');

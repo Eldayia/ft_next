@@ -189,8 +189,46 @@ jobs:
             ${{ env.OUTPUT_DIR }}/Ft_Next-v${{ env.VERSION }}-win32-x64-setup.exe
           if-no-files-found: error
 
+  package-macos:
+    needs: [prepare, identity, tests]
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      RELEASE_COMMIT: ${{ needs.prepare.outputs.sha }}
+      RELEASE_REF: ${{ needs.prepare.outputs.ref }}
+      PUBLISH_REQUESTED: ${{ needs.prepare.outputs.publish }}
+      OUTPUT_DIR: release-macos
+      VERSION: ${{ needs.identity.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.prepare.outputs.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.23.5
+          cache: npm
+      - name: Revalidate release identity
+        run: node scripts/assemble-release.mjs guard
+      - run: npm ci
+      - name: Package native macOS Apple Silicon portable archive and update bundle
+        run: node scripts/package-macos.mjs
+      - name: Build self-extracting offline macOS installer
+        run: node scripts/assemble-release.mjs installer --metadata-dir "$OUTPUT_DIR"
+      - name: Smoke native embedded runtime and offline installation (not Podman machine/runner)
+        run: node scripts/smoke-release.mjs --metadata-dir "$OUTPUT_DIR"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-release-validated
+          path: |
+            ${{ env.OUTPUT_DIR }}/darwin-arm64-metadata.json
+            ${{ env.OUTPUT_DIR }}/Ft_Next-v${{ env.VERSION }}-darwin-arm64.tar.gz
+            ${{ env.OUTPUT_DIR }}/Ft_Next-v${{ env.VERSION }}-darwin-arm64.update.gz
+            ${{ env.OUTPUT_DIR }}/Ft_Next-v${{ env.VERSION }}-darwin-arm64-install.run
+          if-no-files-found: error
+
   assemble:
-    needs: [prepare, package-linux, package-windows]
+    needs: [prepare, package-linux, package-windows, package-macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -216,11 +254,16 @@ jobs:
         with:
           name: windows-release-validated
           path: release-input/windows
-      - name: Rehash both platforms and assemble exact manifest and checksums in new directory
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: macos-release-validated
+          path: release-input/macos
+      - name: Rehash all platforms and assemble exact manifests and checksums in new directory
         run: >-
           node scripts/assemble-release.mjs assemble
           --metadata-dir release-input/linux
           --metadata-dir release-input/windows
+          --metadata-dir release-input/macos
           --output-dir release-final
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -232,12 +275,16 @@ jobs:
             release-final/Ft_Next-v${{ steps.identity.outputs.version }}-win32-x64.zip
             release-final/Ft_Next-v${{ steps.identity.outputs.version }}-win32-x64.update.gz
             release-final/Ft_Next-v${{ steps.identity.outputs.version }}-win32-x64-setup.exe
+            release-final/Ft_Next-v${{ steps.identity.outputs.version }}-darwin-arm64.tar.gz
+            release-final/Ft_Next-v${{ steps.identity.outputs.version }}-darwin-arm64.update.gz
+            release-final/Ft_Next-v${{ steps.identity.outputs.version }}-darwin-arm64-install.run
             release-final/update-manifest.json
+            release-final/update-manifest-darwin-arm64.json
             release-final/SHA256SUMS
           if-no-files-found: error
 
   publish:
-    needs: [prepare, package-linux, package-windows, assemble]
+    needs: [prepare, package-linux, package-windows, package-macos, assemble]
     if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20

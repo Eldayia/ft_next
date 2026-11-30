@@ -10,7 +10,15 @@ import path from 'node:path';
 import {extractPortable} from './portable-archive.mjs';
 
 const exec = promisify(execFile);
-export const PLATFORMS = ['linux-x64', 'win32-x64'];
+export const PLATFORMS = ['linux-x64', 'win32-x64', 'darwin-arm64'];
+// Updaters up to 0.4.0 reject update-manifest.json when it lists anything but
+// the two historical platforms: it stays exactly Linux + Windows, and each later
+// platform publishes its own single-artifact manifest (same schema).
+export const MANIFESTS = Object.freeze([
+  Object.freeze({filename: 'update-manifest.json', platforms: Object.freeze(['linux-x64', 'win32-x64'])}),
+  Object.freeze({filename: 'update-manifest-darwin-arm64.json', platforms: Object.freeze(['darwin-arm64'])}),
+]);
+const posix = platform => platform !== 'win32-x64';
 const REPOSITORY = 'Eldayia/ft_next';
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -28,9 +36,9 @@ export function releaseNames(version, platform) {
   const base = `Ft_Next-v${version}-${platform}`;
   return {
     metadata: `${platform}-metadata.json`,
-    portable: `${base}.${platform === 'linux-x64' ? 'tar.gz' : 'zip'}`,
+    portable: `${base}.${posix(platform) ? 'tar.gz' : 'zip'}`,
     bundle: `${base}.update.gz`,
-    installer: `${base}${platform === 'linux-x64' ? '-install.run' : '-setup.exe'}`,
+    installer: `${base}${posix(platform) ? '-install.run' : '-setup.exe'}`,
   };
 }
 export async function fileDigest(filename) {
@@ -80,8 +88,9 @@ export async function readMetadata(directory) {
 export async function assembleRelease({metadataDirs, outputDir, version, commit, expectedCommit}) {
   releaseNames(version, PLATFORMS[0]);
   check(typeof commit === 'string' && commit.length === 40 && COMMIT.test(commit) && commit === expectedCommit, 'Commit identity mismatch');
-  check(Array.isArray(metadataDirs) && metadataDirs.length === 2 &&
-    new Set(metadataDirs.map(directory => path.resolve(directory))).size === 2, 'Exactly two distinct platform directories required');
+  check(Array.isArray(metadataDirs) && metadataDirs.length === PLATFORMS.length &&
+    new Set(metadataDirs.map(directory => path.resolve(directory))).size === PLATFORMS.length,
+  'Exactly one distinct directory per platform required');
   const inputs = await Promise.all(metadataDirs.map(readMetadata));
   const platforms = new Set();
   let fingerprint;
@@ -102,11 +111,11 @@ export async function assembleRelease({metadataDirs, outputDir, version, commit,
     }
   }
   check(PLATFORMS.every(platform => platforms.has(platform)), 'Missing platform');
-  const manifest = {
+  const manifests = MANIFESTS.map(({filename, platforms: covered}) => ({filename, manifest: {
     schema: 1, repository: REPOSITORY, version, tag: `v${version}`, commit,
     minUpdaterProtocol: 1, stateCompatibility: 1, serviceFingerprint: fingerprint,
-    artifacts: PLATFORMS.map(platform => inputs.find(input => input.meta.platform === platform).meta.artifact),
-  };
+    artifacts: covered.map(platform => inputs.find(input => input.meta.platform === platform).meta.artifact),
+  }}));
   // Exclusive creation, including empty pre-existing directories: never include stale assets.
   await mkdir(outputDir, {mode: 0o700});
   try {
@@ -114,12 +123,15 @@ export async function assembleRelease({metadataDirs, outputDir, version, commit,
       await copyFile(asset.source, path.join(outputDir, asset.name), constants.COPYFILE_EXCL);
       assert.deepEqual(await fileDigest(path.join(outputDir, asset.name)), {bytes: asset.bytes, sha256: asset.sha256});
     }
-    const manifestFile = path.join(outputDir, 'update-manifest.json');
-    await writeFile(manifestFile, JSON.stringify(manifest, null, 2) + '\n', {flag: 'wx'});
-    assets.push({name: 'update-manifest.json', ...await fileDigest(manifestFile)});
+    for (const {filename, manifest} of manifests) {
+      const manifestFile = path.join(outputDir, filename);
+      await writeFile(manifestFile, JSON.stringify(manifest, null, 2) + '\n', {flag: 'wx'});
+      assets.push({name: filename, ...await fileDigest(manifestFile)});
+    }
     await writeFile(path.join(outputDir, 'SHA256SUMS'), assets.sort((a, b) => a.name.localeCompare(b.name))
       .map(asset => `${asset.sha256}  ${asset.name}\n`).join(''), {flag: 'wx'});
-    return {manifest, filenames: [...assets.map(asset => asset.name), 'SHA256SUMS'].sort()};
+    return {manifest: manifests[0].manifest, manifests: Object.fromEntries(manifests.map(({filename, manifest}) => [filename, manifest])),
+      filenames: [...assets.map(asset => asset.name), 'SHA256SUMS'].sort()};
   } catch (error) {
     // Only this newly-created output belongs to us.
     await rm(outputDir, {recursive: true, force: true});
@@ -189,12 +201,12 @@ async function guard() {
 
 export async function buildInstaller(directory) {
   const {meta, names} = await readMetadata(directory);
-  check(meta.platform === `${process.platform}-x64` && process.arch === 'x64', 'Native installer build required');
+  check(meta.platform === `${process.platform}-${process.arch}`, 'Native installer build required');
   const destination = path.join(directory, names.installer);
   await lstat(destination).then(() => { throw new Error('Installer output already exists'); }, error => {
     if (error.code !== 'ENOENT') throw error;
   });
-  if (meta.platform === 'linux-x64') {
+  if (posix(meta.platform)) {
     const header = Buffer.from([
       '#!/bin/sh', 'set -eu', 'umask 077',
       'work=$(mktemp -d "${TMPDIR:-/tmp}/ft-next-offline.XXXXXX")',
@@ -225,20 +237,25 @@ export async function buildInstaller(directory) {
 async function publishRelease(directory) {
   const {version, commit} = await guard();
   check(process.env.PUBLISH_REQUESTED === 'true' && process.env.GITHUB_REPOSITORY === REPOSITORY, 'Publication not authorized for this ref/repository');
-  const manifestFile = path.join(directory, 'update-manifest.json');
-  const manifest = JSON.parse(await readFile(manifestFile, 'utf8'));
-  check(manifest.version === version && manifest.commit === commit && manifest.tag === `v${version}` &&
-    manifest.repository === REPOSITORY && manifest.schema === 1, 'Assembled manifest identity mismatch');
-  keys(manifest, ['schema', 'repository', 'version', 'tag', 'commit', 'minUpdaterProtocol',
-    'stateCompatibility', 'serviceFingerprint', 'artifacts'], 'external manifest');
-  check(manifest.minUpdaterProtocol === 1 && manifest.stateCompatibility === 1 &&
-    typeof manifest.serviceFingerprint === 'string' && manifest.serviceFingerprint.length === 64 &&
-    SHA256.test(manifest.serviceFingerprint) && Array.isArray(manifest.artifacts) &&
-    manifest.artifacts.length === 2, 'Invalid external manifest compatibility');
+  const manifests = new Map();
+  for (const {filename, platforms: covered} of MANIFESTS) {
+    const manifest = JSON.parse(await readFile(path.join(directory, filename), 'utf8'));
+    check(manifest.version === version && manifest.commit === commit && manifest.tag === `v${version}` &&
+      manifest.repository === REPOSITORY && manifest.schema === 1, 'Assembled manifest identity mismatch');
+    keys(manifest, ['schema', 'repository', 'version', 'tag', 'commit', 'minUpdaterProtocol',
+      'stateCompatibility', 'serviceFingerprint', 'artifacts'], 'external manifest');
+    check(manifest.minUpdaterProtocol === 1 && manifest.stateCompatibility === 1 &&
+      typeof manifest.serviceFingerprint === 'string' && manifest.serviceFingerprint.length === 64 &&
+      SHA256.test(manifest.serviceFingerprint) && Array.isArray(manifest.artifacts) &&
+      manifest.artifacts.length === covered.length &&
+      manifest.artifacts.every(artifact => covered.includes(artifact?.platform)), 'Invalid external manifest compatibility');
+    manifests.set(filename, manifest);
+  }
+  check(new Set([...manifests.values()].map(manifest => manifest.serviceFingerprint)).size === 1, 'Manifest fingerprints diverge');
   const filenames = [...PLATFORMS.flatMap(platform => {
     const names = releaseNames(version, platform);
     return [names.portable, names.bundle, names.installer];
-  }), 'update-manifest.json', 'SHA256SUMS'].sort();
+  }), ...MANIFESTS.map(({filename}) => filename), 'SHA256SUMS'].sort();
   assert.deepEqual((await readdir(directory)).sort(), filenames, 'Unexpected publication files');
   const expected = new Map();
   const sumLines = (await readFile(path.join(directory, 'SHA256SUMS'), 'utf8')).trimEnd().split('\n');
@@ -254,8 +271,8 @@ async function publishRelease(directory) {
     check(name === 'SHA256SUMS' || expected.get(name) === digest.sha256, `Checksum mismatch: ${name}`);
     local.set(name, digest);
   }
-  for (const platform of PLATFORMS) {
-    const matching = manifest.artifacts.filter(artifact => artifact.platform === platform);
+  for (const {filename, platforms: covered} of MANIFESTS) for (const platform of covered) {
+    const matching = manifests.get(filename).artifacts.filter(artifact => artifact.platform === platform);
     check(matching.length === 1, 'Missing or duplicate manifest platform');
     const artifact = matching[0];
     keys(artifact, ['platform', 'filename', 'format', 'bytes', 'sha256', 'expandedBytes', 'entries', 'nodeVersion'], 'external artifact');
@@ -266,7 +283,7 @@ async function publishRelease(directory) {
       Number.isSafeInteger(artifact.entries) && artifact.entries > 0 && artifact.entries <= 50_000, 'Invalid external artifact');
     assert.deepEqual(local.get(artifact.filename), {bytes: artifact.bytes, sha256: artifact.sha256}, 'External artifact digest mismatch');
   }
-  const body = `Linux x64 and Windows x64 portable archives, offline installers and update bundles.\n\n<!-- ft-next-release:${commit}:${local.get('update-manifest.json').sha256}:${local.get('SHA256SUMS').sha256} -->`;
+  const body = `Linux x64, Windows x64 and macOS Apple Silicon (arm64) portable archives, offline installers and update bundles.\n\n<!-- ft-next-release:${commit}:${local.get('update-manifest.json').sha256}:${local.get('SHA256SUMS').sha256} -->`;
   const identity = {version, commit, body, filenames};
   const route = `repos/${REPOSITORY}/releases`;
   const api = async args => JSON.parse((await exec('gh', ['api', ...args], {maxBuffer: 8 * 1024 ** 2})).stdout);

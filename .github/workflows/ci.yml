@@ -51,10 +51,15 @@ jobs:
       - run: npm test
       - run: npm run test:e2e
 
-  # Windows covers the build and explicit portable unit tests, not Podman VM/runner.
+  # Windows and macOS (Apple Silicon) cover the build and explicit portable unit
+  # tests, not the Podman VM/runner.
   # tests/release-workflow.test.ts forces every new test to be classified here or Linux-only.
-  test-windows:
-    runs-on: windows-2025
+  test-portable:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
