@@ -32,6 +32,12 @@ notify() {
     kdialog --title "$title" --error "$escaped" >/dev/null 2>&1 &
     return 0
   fi
+  # macOS: constant AppleScript, title and message travel as argv items.
+  if [ -x /usr/bin/osascript ]; then
+    /usr/bin/osascript -e 'on run argv' -e 'display alert (item 1 of argv) message (item 2 of argv) as critical' -e 'end run' \
+      "$title" "$message" >/dev/null 2>&1 &
+    return 0
+  fi
   return 1
 }
 

@@ -75,7 +75,7 @@ export async function runBootstrap(installRoot = path.dirname(fileURLToPath(impo
     if (await optionalStat(path.join(root, '.git'))) throw new Error('UNSUPPORTED_INSTALLATION');
     const release = await safeJSON(path.join(root, 'release.json'));
     if (release.updaterProtocol !== 1 || release.stateCompatibility !== 1 ||
-        !['linux-x64', 'win32-x64'].includes(release.platform) ||
+        !['linux-x64', 'win32-x64', 'darwin-arm64'].includes(release.platform) ||
         !/^[a-f0-9]{64}$/.test(release.serviceFingerprint ?? '')) throw new Error('UNSUPPORTED_INSTALLATION');
     await writeFile(installationFile, JSON.stringify({schema: 1, mode: 'portable', platform: release.platform, updaterProtocol: 1}) + '\n',
       {flag: 'wx', mode: 0o600});

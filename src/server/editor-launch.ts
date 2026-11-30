@@ -89,6 +89,7 @@ function pathDirs(deps:LaunchDeps){
 function extraDirs(deps:LaunchDeps){
   if(deps.platform==='win32'||!deps.home)return deps.platform==='win32'?[]:['/usr/local/bin','/usr/bin','/bin'];
   const h=deps.home;
+  if(deps.platform==='darwin')return [`${h}/.local/bin`,'/opt/homebrew/bin','/usr/local/bin','/usr/bin','/bin'];
   return [`${h}/.local/bin`,'/snap/bin','/var/lib/flatpak/exports/bin',`${h}/.local/share/flatpak/exports/bin`,
     `${h}/.local/share/JetBrains/Toolbox/scripts`,'/usr/local/bin','/usr/bin','/bin'];
 }
@@ -115,20 +116,22 @@ export function findExecutable(names:string[],deps:LaunchDeps,options:{parents?:
 // ---------------------------------------------------------------- préréglages
 
 type Paths={dir:string;file:string};
-type Preset={id:PresetId;label:string;kind:'gui'|'terminal';linux:string[];win:string[];parents?:string[];winAbsolute?:(env:NodeJS.ProcessEnv)=>string[];args:(p:Paths)=>string[]};
+type Preset={id:PresetId;label:string;kind:'gui'|'terminal';linux:string[];win:string[];parents?:string[];winAbsolute?:(env:NodeJS.ProcessEnv)=>string[];macApps?:string[];args:(p:Paths)=>string[]};
 const NO_MODELINE=(file:string)=>['--cmd','set nomodeline','--cmd','autocmd BufReadPre * setlocal nomodeline','--',file];
 const local=(env:NodeJS.ProcessEnv,...parts:string[])=>env.LOCALAPPDATA?[path.win32.join(env.LOCALAPPDATA,...parts)]:[];
 const programs=(env:NodeJS.ProcessEnv,...parts:string[])=>[env.ProgramFiles,env.PROGRAMFILES].filter((v,i,a):v is string=>!!v&&a.indexOf(v)===i).map(root=>path.win32.join(root,...parts));
 export const PRESETS:Preset[]=[
   {id:'vscode',label:'VS Code',kind:'gui',linux:['code','com.visualstudio.code'],win:['Code.exe'],parents:['code.cmd'],
-    winAbsolute:env=>[...local(env,'Programs','Microsoft VS Code','Code.exe'),...programs(env,'Microsoft VS Code','Code.exe')],args:p=>[p.dir,p.file]},
+    winAbsolute:env=>[...local(env,'Programs','Microsoft VS Code','Code.exe'),...programs(env,'Microsoft VS Code','Code.exe')],
+    macApps:['Visual Studio Code.app/Contents/Resources/app/bin/code'],args:p=>[p.dir,p.file]},
   {id:'vscodium',label:'VSCodium',kind:'gui',linux:['codium','vscodium','com.vscodium.codium'],win:['VSCodium.exe'],parents:['codium.cmd'],
-    winAbsolute:env=>[...local(env,'Programs','VSCodium','VSCodium.exe'),...programs(env,'VSCodium','VSCodium.exe')],args:p=>[p.dir,p.file]},
+    winAbsolute:env=>[...local(env,'Programs','VSCodium','VSCodium.exe'),...programs(env,'VSCodium','VSCodium.exe')],
+    macApps:['VSCodium.app/Contents/Resources/app/bin/codium'],args:p=>[p.dir,p.file]},
   {id:'clion',label:'CLion',kind:'gui',linux:['clion','clion.sh','com.jetbrains.CLion'],win:['clion64.exe'],
-    winAbsolute:env=>local(env,'Programs','CLion','bin','clion64.exe'),args:p=>[p.dir]},
-  {id:'zed',label:'Zed',kind:'gui',linux:['zed','zeditor','dev.zed.Zed'],win:['zed.exe'],args:p=>[p.dir,p.file]},
+    winAbsolute:env=>local(env,'Programs','CLion','bin','clion64.exe'),macApps:['CLion.app/Contents/MacOS/clion'],args:p=>[p.dir]},
+  {id:'zed',label:'Zed',kind:'gui',linux:['zed','zeditor','dev.zed.Zed'],win:['zed.exe'],macApps:['Zed.app/Contents/MacOS/cli'],args:p=>[p.dir,p.file]},
   {id:'sublime',label:'Sublime Text',kind:'gui',linux:['subl','sublime_text'],win:['subl.exe'],
-    winAbsolute:env=>programs(env,'Sublime Text','subl.exe'),args:p=>[p.dir,p.file]},
+    winAbsolute:env=>programs(env,'Sublime Text','subl.exe'),macApps:['Sublime Text.app/Contents/SharedSupport/bin/subl'],args:p=>[p.dir,p.file]},
   {id:'gvim',label:'gVim',kind:'gui',linux:['gvim'],win:['gvim.exe'],args:p=>NO_MODELINE(p.file)},
   {id:'nvim',label:'Neovim (terminal)',kind:'terminal',linux:['nvim'],win:['nvim.exe'],args:p=>NO_MODELINE(p.file)},
   {id:'vim',label:'Vim (terminal)',kind:'terminal',linux:['vim'],win:['vim.exe'],args:p=>NO_MODELINE(p.file)},
@@ -139,7 +142,9 @@ export const PRESETS:Preset[]=[
 const presetById=(id:string)=>PRESETS.find(p=>p.id===id);
 function resolvePreset(preset:Preset,deps:LaunchDeps){
   const win=deps.platform==='win32';
-  return findExecutable(win?preset.win:preset.linux,deps,{parents:win?preset.parents:undefined,absolute:win?preset.winAbsolute?.(deps.env):undefined});
+  // macOS : outils en ligne de commande livrés dans les bundles .app usuels (système puis utilisateur).
+  const mac=deps.platform==='darwin'?(preset.macApps??[]).flatMap(app=>['/Applications',...(deps.home?[path.posix.join(deps.home,'Applications')]:[])].map(root=>path.posix.join(root,app))):[];
+  return findExecutable(win?preset.win:preset.linux,deps,{parents:win?preset.parents:undefined,absolute:win?preset.winAbsolute?.(deps.env):mac});
 }
 
 // -------------------------------------------------------------------- terminal

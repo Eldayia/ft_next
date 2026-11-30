@@ -9,7 +9,7 @@ import {BUNDLE_MAGIC, BUNDLE_LIMITS, createUpdateBundle, extractUpdateBundle, va
 import {productionFixtureFiles, rewriteUpdateBundle, writeProductionFixture} from './update-fixture';
 
 const temporary = async () => {
-  const parent = process.platform === 'win32' ? tmpdir() : '/tmp/opencode';
+  const parent = process.platform === 'linux' ? '/tmp/opencode' : tmpdir();
   await mkdir(parent, {recursive: true});
   return mkdtemp(path.join(parent, 'ft-next-bundle-'));
 };

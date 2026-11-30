@@ -120,3 +120,29 @@ test('only a previously validated stopped local VM can be started, then connecti
   }}), /AMBIGUOUS/);
   assert.equal(untrustedStarts, 0);
 });
+test('macOS drives a verified local podman machine (no local engine), with exact POSIX key paths', () => {
+  const macMachine = {Name: 'podman-machine-default', State: 'running', Rootful: false,
+    SSHConfig: {Port: 61234, RemoteUsername: 'core', IdentityPath: '/Users/alice/.local/share/containers/podman/machine/machine'}};
+  const macConnection = {Name: 'podman-machine-default', URI: 'ssh://core@127.0.0.1:61234/run/user/501/podman/podman.sock',
+    Identity: '/Users/alice/.local/share/containers/podman/machine/machine', Default: true};
+  const calls: string[][] = [];
+  const target = resolvePodmanTarget({platform: 'darwin', env: {}, run: args => {
+    calls.push(args);
+    if (args[0] === 'machine' && args[1] === 'list') return json([{Name: macMachine.Name}]);
+    if (args[0] === 'machine' && args[1] === 'inspect') return json([macMachine]);
+    if (args[0] === 'system') return json([macConnection]);
+    if (args[0] === 'machine' && args[1] === 'ssh') return {status: 0, stdout: '501\n'};
+    return {status: 0, stdout: 'true'};
+  }});
+  assert.deepEqual(target, {connection: macConnection.Name, argsPrefix: ['--connection', macConnection.Name], machine: macMachine.Name});
+  assert.ok(!calls.some(args => args[0] === 'info' && args.length === 3), 'the remote client is never taken for a local engine');
+  // POSIX key paths are case-sensitive and never Windows-normalized.
+  assert.throws(() => validateWindowsMachineConnection(macMachine, {...macConnection, Identity: macConnection.Identity.toUpperCase()},
+    {uid: 501, platform: 'darwin'}), /REMOTE_CONNECTION_REFUSED/);
+  assert.throws(() => validateWindowsMachineConnection(macMachine, {...macConnection,
+    URI: 'ssh://core@192.168.64.2:61234/run/user/501/podman/podman.sock'}, {uid: 501, platform: 'darwin'}), /REMOTE_CONNECTION_REFUSED/);
+  assert.throws(() => resolvePodmanTarget({platform: 'darwin', env: {CONTAINER_HOST: 'ssh://attacker'}}), /OVERRIDE/);
+  assert.deepEqual(podmanArgs(['ps'], {FT_NEXT_PODMAN_CONNECTION: 'podman-machine-default'}, 'darwin'),
+    ['--connection', 'podman-machine-default', 'ps']);
+  assert.throws(() => podmanArgs(['ps'], {}, 'darwin'), /VALIDATED_CONNECTION_REQUIRED/);
+});

@@ -64,6 +64,36 @@ test('metadata: fixed repository API, exact asset names, nullable GitHub digest 
     await assert.rejects(createUpdateNetwork(async url => response(url.endsWith('/latest') ? JSON.stringify(changed) : metadata)).latest());
   }
 });
+test('macOS: separate single-platform manifest, historical update-manifest.json never read', async () => {
+  const mac: UpdateManifest = {...manifest, artifacts: [{...manifest.artifacts[0], platform: 'darwin-arm64',
+    filename: 'Ft_Next-v0.2.0-darwin-arm64.update.gz'}]};
+  assert.deepEqual(parseUpdateManifest(mac), mac);
+  assert.throws(() => parseUpdateManifest({...mac, artifacts: [{...mac.artifacts[0], platform: 'darwin-x64',
+    filename: 'Ft_Next-v0.2.0-darwin-x64.update.gz'}]}), /INVALID_MANIFEST/);
+  assert.throws(() => parseUpdateManifest({...mac, artifacts: [{...mac.artifacts[0], filename: 'Ft_Next-v0.2.0-linux-x64.update.gz'}]}), /INVALID_MANIFEST/);
+  const metadata = Buffer.from(JSON.stringify(mac));
+  const legacy = Buffer.from(JSON.stringify(manifest));
+  const release = {
+    draft: false, prerelease: false, tag_name: 'v0.2.0', html_url: 'https://github.com/Eldayia/ft_next/releases/tag/v0.2.0',
+    assets: [
+      {name: 'update-manifest.json', size: legacy.length, digest: `sha256:${sha(legacy)}`, browser_download_url: asset('update-manifest.json')},
+      {name: 'update-manifest-darwin-arm64.json', size: metadata.length, digest: `sha256:${sha(metadata)}`,
+        browser_download_url: asset('update-manifest-darwin-arm64.json')},
+      {name: mac.artifacts[0].filename, size: payload.length, digest: null, browser_download_url: asset(mac.artifacts[0].filename)},
+    ],
+  };
+  const calls: string[] = [];
+  const network = createUpdateNetwork(async url => {
+    calls.push(url);
+    return response(url.endsWith('/latest') ? JSON.stringify(release) : url.endsWith('/update-manifest.json') ? legacy : metadata);
+  });
+  assert.deepEqual((await network.latest('darwin-arm64')).manifest, mac);
+  assert.deepEqual(calls, ['https://api.github.com/repos/Eldayia/ft_next/releases/latest', asset('update-manifest-darwin-arm64.json')]);
+  // A release without the macOS manifest is unusable for macOS, not a fallback to the historical file.
+  const without = {...release, assets: release.assets.filter(a => a.name !== 'update-manifest-darwin-arm64.json')};
+  await assert.rejects(createUpdateNetwork(async url => response(url.endsWith('/latest') ? JSON.stringify(without) : legacy)).latest('darwin-arm64'),
+    /INVALID_METADATA/);
+});
 test('download: streaming, exact signed release-assets redirect, size/hash, exclusive output and cleanup', async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'ft-update-net-'));
   t.after(() => rm(dir, {recursive: true, force: true}));

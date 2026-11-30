@@ -11,7 +11,14 @@ const API = `https://api.github.com/repos/${REPOSITORY}/releases/latest`;
 const BASE = `https://github.com/${REPOSITORY}/releases/`;
 const TTL = 24 * 60 * 60 * 1000;
 export const MAX_UPDATE_BYTES = 512 * 1024 * 1024;
-export type UpdatePlatform = 'linux-x64' | 'win32-x64';
+export type UpdatePlatform = 'linux-x64' | 'win32-x64' | 'darwin-arm64';
+export const UPDATE_PLATFORMS: readonly UpdatePlatform[] = ['linux-x64', 'win32-x64', 'darwin-arm64'];
+const isUpdatePlatform = (value: unknown): value is UpdatePlatform => UPDATE_PLATFORMS.includes(value as UpdatePlatform);
+// Updaters up to 0.4.0 reject update-manifest.json as soon as it lists more than
+// the two historical platforms. That file stays Linux/Windows only; every later
+// platform gets its own single-artifact manifest with the same schema.
+export const manifestFilename = (platform: UpdatePlatform) =>
+  platform === 'linux-x64' || platform === 'win32-x64' ? 'update-manifest.json' : `update-manifest-${platform}.json`;
 export interface UpdateArtifact {
   platform: UpdatePlatform; filename: string; format: 'ftnext-gzip-v1'; bytes: number;
   sha256: string; expandedBytes: number; entries: number; nodeVersion: string;
@@ -45,11 +52,11 @@ export function parseUpdateManifest(value: unknown): UpdateManifest {
   if (value.schema !== 1 || value.repository !== REPOSITORY || !stableVersion(value.version) || value.tag !== `v${value.version}` ||
       typeof value.commit !== 'string' || !/^[a-f0-9]{40}$/.test(value.commit) || value.minUpdaterProtocol !== 1 ||
       value.stateCompatibility !== 1 || !hash(value.serviceFingerprint) || !Array.isArray(value.artifacts) ||
-      value.artifacts.length < 1 || value.artifacts.length > 2) return bad();
+      value.artifacts.length < 1 || value.artifacts.length > UPDATE_PLATFORMS.length) return bad();
   const platforms = new Set();
   for (const a of value.artifacts) {
     if (!object(a) || !keys(a, ['platform', 'filename', 'format', 'bytes', 'sha256', 'expandedBytes', 'entries', 'nodeVersion']) ||
-        !['linux-x64', 'win32-x64'].includes(String(a.platform)) || platforms.has(a.platform) ||
+        !isUpdatePlatform(a.platform) || platforms.has(a.platform) ||
         a.filename !== `Ft_Next-v${value.version}-${a.platform}.update.gz` || a.format !== 'ftnext-gzip-v1' ||
         !positive(a.bytes, MAX_UPDATE_BYTES) || !hash(a.sha256) || !positive(a.expandedBytes, 2 * 1024 ** 3) ||
         !positive(a.entries, 100_000) || typeof a.nodeVersion !== 'string' || !stableVersion(a.nodeVersion.replace(/^v/, ''))) return bad();
@@ -98,7 +105,7 @@ export function createUpdateNetwork(transport: NetworkTransport = networkTranspo
   async function consume(initial: string, max: number, consumeChunk: (chunk: Buffer) => Promise<void>, expected?: number) {
     const controller = new AbortController();
     let res: NetworkResponse | undefined, expired = false;
-    const budget = initial === API || initial.endsWith('/update-manifest.json') ? Math.min(timeoutMs, 10_000) : timeoutMs;
+    const budget = initial === API || /\/update-manifest(?:-[a-z0-9-]+)?\.json$/.test(initial) ? Math.min(timeoutMs, 10_000) : timeoutMs;
     const timer = setTimeout(() => { expired = true; controller.abort(); res?.destroy(); }, budget);
     try {
       res = await response(initial, controller.signal);
@@ -128,7 +135,9 @@ export function createUpdateNetwork(transport: NetworkTransport = networkTranspo
     try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown; }
     catch { throw updateError('INVALID_METADATA', 502); }
   }
-  async function latest() {
+  async function latest(platform: UpdatePlatform = 'linux-x64') {
+    if (!isUpdatePlatform(platform)) throw updateError('UNSUPPORTED_PLATFORM', 409);
+    const manifestName = manifestFilename(platform);
     const r = await json(API, 256 * 1024);
     if (!object(r) || r.draft !== false || r.prerelease !== false || typeof r.tag_name !== 'string' ||
         !r.tag_name.startsWith('v') || !stableVersion(r.tag_name.slice(1)) ||
@@ -142,9 +151,9 @@ export function createUpdateNetwork(transport: NetworkTransport = networkTranspo
           !(a.digest == null || typeof a.digest === 'string' && /^sha256:[a-f0-9]{64}$/.test(a.digest))) throw updateError('INVALID_METADATA', 502);
       assets.set(a.name, {size: a.size, digest: a.digest as string | null ?? null});
     }
-    const metadata = assets.get('update-manifest.json');
+    const metadata = assets.get(manifestName);
     if (!metadata || metadata.size > 128 * 1024) throw updateError('INVALID_METADATA', 502);
-    const manifest = parseUpdateManifest(await json(assetURL(version, 'update-manifest.json'), 128 * 1024, metadata.digest, metadata.size));
+    const manifest = parseUpdateManifest(await json(assetURL(version, manifestName), 128 * 1024, metadata.digest, metadata.size));
     if (manifest.version !== version) throw updateError('INVALID_MANIFEST', 502);
     for (const artifact of manifest.artifacts) {
       const a = assets.get(artifact.filename);
@@ -179,7 +188,7 @@ export async function installationSupport(root: string, core: UpdateCore, superv
   const no = (reason: string) => ({supported: false, reason});
   if (!supervised) return no('UNSUPERVISED');
   const platform = `${process.platform}-${process.arch}`;
-  if (platform !== 'linux-x64' && platform !== 'win32-x64') return no('UNSUPPORTED_PLATFORM');
+  if (!isUpdatePlatform(platform)) return no('UNSUPPORTED_PLATFORM');
   try {
     try { await lstat(path.join(root, '.git')); return no('SOURCE_CHECKOUT'); } catch (e: any) { if (e.code !== 'ENOENT') throw e; }
     const {installation: marker, release} = await core.inspectInstallation(root);
@@ -247,7 +256,7 @@ export function createUpdateService(options: {
       if (!installation.supported) return {...base, unsupportedReason: installation.reason};
       if (!enabled()) return {...base, supported: true};
       try {
-        const {manifest, releaseUrl} = await network.latest();
+        const {manifest, releaseUrl} = await network.latest(installation.platform);
         const artifact = manifest.artifacts.find(a => a.platform === installation.platform);
         const until = now() + TTL;
         const info = {currentVersion: options.version, latestVersion: manifest.version, releaseUrl,

@@ -9,10 +9,10 @@ import {createUpdateService,validJobId} from './update-service.js';
 import {runnerBusy} from './runner.js';
 import {pool} from './db.js';
 import {mutate} from './store.js';
-import {resolvePodmanTarget} from '../../scripts/podman-target.mjs';
+import {resolvePodmanTarget,usesPodmanMachine} from '../../scripts/podman-target.mjs';
 const startJobId=process.env.FT_NEXT_UPDATE_JOB_ID;
 if(startJobId!==undefined&&(!validJobId(startJobId)||!managedLaunch()))throw new Error('INVALID_UPDATE_RESTART');
-if(process.platform==='win32'&&!managedLaunch()){
+if(usesPodmanMachine()&&!managedLaunch()){
  const target=resolvePodmanTarget();
  if(!target.connection)throw new Error('PODMAN_VALIDATED_CONNECTION_REQUIRED');
  process.env.FT_NEXT_PODMAN_CONNECTION=target.connection;

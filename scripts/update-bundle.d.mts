@@ -1,4 +1,4 @@
-export type Platform = 'linux-x64' | 'win32-x64';
+export type Platform = 'linux-x64' | 'win32-x64' | 'darwin-arm64';
 export interface BundleFile {path: string; bytes: number; sha256: string; executable: boolean}
 export interface BundleHeader {schema: 1; version: string; platform: Platform; files: BundleFile[]}
 export interface BundleStats {bytes: number; sha256: string; expandedBytes: number; entries: number}

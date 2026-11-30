@@ -3,13 +3,14 @@
 ## Statut et périmètre
 
 **Chantier en cours, pas une annonce de disponibilité.** Le code présent couvre
-le packaging Linux/Windows, les installations neuves et la mise à jour intégrée.
+le packaging Linux/Windows/macOS, les installations neuves et la mise à jour intégrée.
 Les interfaces entre lots, tests, workflows et essais sur machines réelles
 restent à confirmer par validation finale. Aucune nouvelle release, création
 de tag ou opération de push n'a été effectuée dans ce chantier, faute
 d'autorisation explicite.
 
-La distribution cible Linux x64 et Windows 10/11 x64, avec **Node.js 22.23.5**
+La distribution cible Linux x64, Windows 10/11 x64 et macOS Apple Silicon
+(arm64, macOS 12+), avec **Node.js 22.23.5**
 embarqué et application locale React/Express préconstruite. Podman reste un
 prérequis préparé séparément : Linux local/rootless ; Windows machine Podman
 locale avec WSL2. Aucun nouveau parcours n'installe silencieusement des paquets
@@ -28,7 +29,11 @@ Pour une version stable `VERSION` (sans prérelease) :
 | `Ft_Next-vVERSION-win32-x64-setup.exe` | Setup utilisateur Inno Setup, payload hors ligne, **non signé** |
 | `Ft_Next-vVERSION-linux-x64.update.gz` | Bundle de mise à jour Linux |
 | `Ft_Next-vVERSION-win32-x64.update.gz` | Bundle de mise à jour Windows |
-| `update-manifest.json` | Contrat de mise à jour, schéma/protocole 1, deux plateformes |
+| `Ft_Next-vVERSION-darwin-arm64.tar.gz` | Portable macOS Apple Silicon, `launch.sh` |
+| `Ft_Next-vVERSION-darwin-arm64-install.run` | Installateur macOS auto-extractible (`sh …`), payload hors ligne, **non signé ni notarisé** |
+| `Ft_Next-vVERSION-darwin-arm64.update.gz` | Bundle de mise à jour macOS |
+| `update-manifest.json` | Contrat de mise à jour, schéma/protocole 1, **exactement** Linux + Windows |
+| `update-manifest-darwin-arm64.json` | Même contrat, artefact macOS seul |
 | `SHA256SUMS` | Sommes des archives, installateurs, bundles et manifeste |
 
 Les archives contiennent aussi `install.sh` et
@@ -41,6 +46,14 @@ blocages SmartScreen doivent être annoncés, pas présentés comme contournés.
 listes d'assets utilisent tous les noms ci-dessus, notamment le suffixe Linux
 `-install.run`. Leur présence dans le code ne prouve pas que les artefacts ont
 déjà été construits, testés ou publiés.
+
+**Manifeste macOS séparé.** Les updaters jusqu'à 0.4.0 refusent un
+`update-manifest.json` qui contient plus de deux artefacts ou une plateforme
+inconnue : y ajouter macOS bloquerait la mise à jour de toutes les
+installations Linux/Windows existantes. Ce fichier reste donc strictement
+Linux + Windows ; un client macOS lit `update-manifest-darwin-arm64.json`
+(même schéma, un seul artefact) et n'utilise jamais le fichier historique en
+repli. Les deux manifestes partagent version, commit et `serviceFingerprint`.
 
 Le manifeste lie dépôt `Eldayia/ft_next`, version, tag exact `vVERSION`, commit,
 `minUpdaterProtocol: 1`, `stateCompatibility` et `serviceFingerprint`.
@@ -229,7 +242,7 @@ pas des opérations effectuées par ce chantier. Ne pas créer de tag, pousser o
 publier (y compris par un dispatch `publish=true`, qui commite, tague et pousse
 sur `main`) sans autorisation explicite.
 
-### 1. Vérifier le code et les deux plateformes sans publication
+### 1. Vérifier le code et les trois plateformes sans publication
 
 Sur le poste Linux de développement préparé avec Podman/Chromium :
 
@@ -253,7 +266,7 @@ gh workflow run release.yml --repo Eldayia/ft_next --ref NOM_DE_BRANCHE -f publi
 ```
 
 Un dispatch de branche avec `publish=false` doit construire/tester/package les
-deux plateformes et assembler les assets, **sans publier** (ni commit, ni tag,
+trois plateformes et assembler les assets, **sans publier** (ni commit, ni tag,
 et la version de `package.json` de cette branche est validée telle quelle). Un
 dispatch de branche autre que `main` avec `publish=true` échoue dès le job
 `prepare`, sans rien écrire.
@@ -279,16 +292,24 @@ node scripts/assemble-release.mjs installer --metadata-dir release-windows
 node scripts/smoke-release.mjs --metadata-dir release-windows
 ```
 
+macOS Apple Silicon natif :
+
+```sh
+OUTPUT_DIR=release-macos node scripts/package-macos.mjs
+node scripts/assemble-release.mjs installer --metadata-dir release-macos
+node scripts/smoke-release.mjs --metadata-dir release-macos
+```
+
 Les packagers reconstruisent l'interface et vérifient le runtime embarqué.
-Après récupération des deux dossiers issus du **même commit/version**, sur
+Après récupération des trois dossiers issus du **même commit/version**, sur
 un poste d'assemblage avec le checkout correspondant :
 
 ```sh
-node scripts/assemble-release.mjs assemble --metadata-dir release-linux --metadata-dir release-windows --output-dir release-final --commit "$(git rev-parse HEAD)"
+node scripts/assemble-release.mjs assemble --metadata-dir release-linux --metadata-dir release-windows --metadata-dir release-macos --output-dir release-final --commit "$(git rev-parse HEAD)"
 ```
 
-L'assemblage vérifie les deux plateformes, versions, empreintes de services et
-hashs, puis produit le manifeste et `SHA256SUMS` dans un nouveau dossier.
+L'assemblage vérifie les trois plateformes, versions, empreintes de services et
+hashs, puis produit les manifestes et `SHA256SUMS` dans un nouveau dossier.
 Il ne publie pas. Les métadonnées intermédiaires ne sont pas des assets publics.
 
 ### 3. Publication

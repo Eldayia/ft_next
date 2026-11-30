@@ -284,8 +284,8 @@ test('metadata errors retry after one minute while successful offers keep their 
   await success.service.status(); assert.equal(success.metadataCalls(), 1);
 });
 test('installation policy requires a managed non-checkout, known platform/state/protocol and the exact service fingerprint', async t => {
-  const platform = `${process.platform}-${process.arch}` as 'linux-x64' | 'win32-x64';
-  if (!['linux-x64', 'win32-x64'].includes(platform)) { t.skip('automatic update platform'); return; }
+  const platform = `${process.platform}-${process.arch}` as 'linux-x64' | 'win32-x64' | 'darwin-arm64';
+  if (!['linux-x64', 'win32-x64', 'darwin-arm64'].includes(platform)) { t.skip('automatic update platform'); return; }
   const root = await mkdtemp(path.join(os.tmpdir(), 'ft-update-policy-'));
   t.after(() => rm(root, {recursive: true, force: true}));
   const {serviceFingerprint} = manifest;
@@ -327,11 +327,11 @@ test('direct services preflight refuses a remote default before creating local d
   for (const key of ['CONTAINER_HOST', 'CONTAINER_CONNECTION', 'CONTAINER_SSHKEY', 'PODMAN_CONNECTIONS_CONF', 'CONTAINERS_CONF', 'CONTAINERS_CONF_OVERRIDE']) delete env[key];
   await assert.rejects(promisify(execFile)(process.execPath, [
     '--import', path.resolve('node_modules/tsx/dist/loader.mjs'), path.join(root, 'scripts/services.ts'),
-  ], {cwd: root, env, timeout: 5000}), /PODMAN_LOCAL_ENGINE_REQUIRED/);
+  ], {cwd: root, env, timeout: 5000}), process.platform === 'darwin' ? /PODMAN_PROBE_INVALID/ : /PODMAN_LOCAL_ENGINE_REQUIRED/);
   await assert.rejects(stat(path.join(root, '.local')), /ENOENT/);
   const index = await readFile(path.resolve('src/server/index.ts'), 'utf8');
   assert.ok(index.indexOf('const target=resolvePodmanTarget()') < index.indexOf('await migrate()'));
-  assert.match(index, /process\.platform==='win32'&&!managedLaunch\(\)/);
+  assert.match(index, /usesPodmanMachine\(\)&&!managedLaunch\(\)/);
 });
 test('the actual update router tracks its apply handler and excludes only its own accepted POST from the busy guard', async t => {
   const messages: string[] = [];

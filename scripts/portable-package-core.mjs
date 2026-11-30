@@ -3,16 +3,20 @@ import { constants, createReadStream } from 'node:fs';
 import { access, chmod, copyFile, cp, lstat, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+export const PORTABLE_PLATFORMS = Object.freeze(['linux-x64', 'win32-x64', 'darwin-arm64']);
 export function assertPackagingTarget(platform, arch) {
-  if (!['linux', 'win32'].includes(platform) || arch !== 'x64')
-    throw new Error(`Packaging portable indisponible sur ${platform}/${arch} ; cibles requises : linux/x64 ou win32/x64.`);
+  if (!PORTABLE_PLATFORMS.includes(`${platform}-${arch}`))
+    throw new Error(`Packaging portable indisponible sur ${platform}/${arch} ; cibles requises : linux/x64, win32/x64 ou darwin/arm64.`);
 }
+// Linux and macOS share the POSIX layout: runtime/bin/node, launch.sh, tar.gz.
+export const posixPlatform = platform => platform !== 'win32-x64';
+export const portableExtension = platform => posixPlatform(platform) ? 'tar.gz' : 'zip';
 
 export function makeReleaseManifest(version, nodeVersion, nodeArchiveSha256, platform = 'linux-x64') {
   if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) throw new Error('Version Ft_Next invalide.');
   if (!/^v\d+\.\d+\.\d+$/.test(nodeVersion)) throw new Error('Version Node invalide.');
   if (!/^[a-f0-9]{64}$/.test(nodeArchiveSha256)) throw new Error('SHA256 Node invalide.');
-  if (!['linux-x64', 'win32-x64'].includes(platform)) throw new Error('Plateforme portable invalide.');
+  if (!PORTABLE_PLATFORMS.includes(platform)) throw new Error('Plateforme portable invalide.');
   return {
     name: 'Ft_Next', version, platform, node: nodeVersion,
     nodeArchiveSha256,
@@ -58,7 +62,7 @@ export async function stageApplication(repo, stage) {
     'scripts/update-core.d.mts', 'scripts/update-bundle.d.mts', 'scripts/update-helper.d.mts',
     'scripts/supervisor.d.mts', 'scripts/podman-target.d.mts',
     'README.md', 'PROJECT_STATUS.md', 'LICENSE', 'LICENSE.md', 'LICENSE.txt', 'NOTICE',
-    'docs/INSTALLATION.md', 'docs/PORTABLE-LINUX.md', 'docs/PORTABLE-WINDOWS.md', 'docs/RUNNER_SECURITY.md',
+    'docs/INSTALLATION.md', 'docs/PORTABLE-LINUX.md', 'docs/PORTABLE-WINDOWS.md', 'docs/PORTABLE-MACOS.md', 'docs/RUNNER_SECURITY.md',
     'docs/RELEASES.md',
   ]) {
     try {
@@ -202,9 +206,9 @@ export async function prepareReleaseStage({ stage, version, platform, nodeVersio
   await assertNoSymlinks(stage);
   await assertNoDevelopmentDependencies(stage);
   const runtimeFiles = (await readdir(path.join(stage, 'runtime'))).sort();
-  const expectedRuntime = platform === 'linux-x64' ? ['LICENSE', 'bin'] : ['LICENSE', 'node.exe'];
+  const expectedRuntime = posixPlatform(platform) ? ['LICENSE', 'bin'] : ['LICENSE', 'node.exe'];
   if (JSON.stringify(runtimeFiles) !== JSON.stringify(expectedRuntime) ||
-      (platform === 'linux-x64' && JSON.stringify(await readdir(path.join(stage, 'runtime', 'bin'))) !== '["node"]'))
+      (posixPlatform(platform) && JSON.stringify(await readdir(path.join(stage, 'runtime', 'bin'))) !== '["node"]'))
     throw new Error('Runtime portable non minimal : seuls Node et LICENSE sont autorisés.');
   const licenses = await collectLicenses(path.join(stage, 'node_modules'), stage);
   await writeFile(path.join(stage, 'THIRD-PARTY-LICENSES.json'), JSON.stringify(licenses, null, 2) + '\n');
@@ -222,7 +226,7 @@ export async function emitReleaseArtifacts({
 }) {
   // Validate all derived names before touching the output directory.
   makeReleaseManifest(version, nodeVersion, '0'.repeat(64), platform);
-  const expectedPortable = `Ft_Next-v${version}-${platform}.${platform === 'linux-x64' ? 'tar.gz' : 'zip'}`;
+  const expectedPortable = `Ft_Next-v${version}-${platform}.${portableExtension(platform)}`;
   if (portableFilename !== expectedPortable) throw new Error('Nom d’archive portable invalide.');
   await assertCompleteStage(stage);
   await assertNoSymlinks(stage);

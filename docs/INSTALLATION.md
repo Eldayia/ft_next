@@ -1,6 +1,6 @@
 # Installation de Ft_Next
 
-> Nouvelle distribution Linux / Windows en cours d'implémentation. Le code
+> Nouvelle distribution Linux / Windows / macOS en cours d'implémentation. Le code
 > d'installation et de mise à jour existe ; les validations finales et la
 > publication restent à effectuer. Voir `PROJECT_STATUS.md` et
 > [Releases et mises à jour](RELEASES.md).
@@ -13,6 +13,10 @@
 - Windows 10/11 x64 : **WSL2 et machine Podman locale déjà configurés et
   opérationnels**. Leur installation, démarrage initial et autorisation relèvent
   d'une préparation séparée, éventuellement avec l'administrateur.
+- macOS Apple Silicon (arm64, macOS 12+) : **Podman et une machine Podman
+  locale déjà créée** (`podman machine init`). Une machine arrêtée est démarrée
+  au lancement ; aucune n'est créée ni réparée. Voir
+  [Portable et installable macOS](PORTABLE-MACOS.md).
 - Un navigateur récent. La coordination des mises à jour entre onglets nécessite
   les API Web Locks et BroadcastChannel ; sans elles, l'application ne doit pas
   forcer une mise à jour intégrée.
@@ -37,11 +41,14 @@ de confiance](RELEASES.md#intégrité-et-limites-de-confiance).
 | --- | --- | --- |
 | Linux x64 | `Ft_Next-vVERSION-linux-x64.tar.gz` | `Ft_Next-vVERSION-linux-x64-install.run` |
 | Windows x64 | `Ft_Next-vVERSION-win32-x64.zip` | `Ft_Next-vVERSION-win32-x64-setup.exe` |
+| macOS Apple Silicon | `Ft_Next-vVERSION-darwin-arm64.tar.gz` | `Ft_Next-vVERSION-darwin-arm64-install.run` |
 
 ### Portable
 
 Extraire l'archive dans son **emplacement final et stable**, puis lancer
-`./launch.sh` sous Linux ou `launch.cmd` sous Windows. Ne pas extraire une
+`./launch.sh` sous Linux et macOS ou `launch.cmd` sous Windows. Sous macOS,
+une archive extraite par le Finder est en quarantaine : `launch.sh` le signale
+sans la lever (voir [macOS](PORTABLE-MACOS.md#portable-et-quarantaine-gatekeeper)). Ne pas extraire une
 nouvelle archive par-dessus une installation existante, surtout active.
 Le portable n'est pas une application à déplacer après chaque utilisation :
 les services persistants identifient sa racine par son chemin.
@@ -56,6 +63,9 @@ chmod +x Ft_Next-vVERSION-linux-x64-install.run
 ```
 
 Une archive Linux extraite permet aussi `./install.sh`.
+Sous macOS, lancer `sh Ft_Next-vVERSION-darwin-arm64-install.run` depuis le
+Terminal ; il crée `~/Applications/Ft_Next.app` s'il n'existe pas. Ni
+l'installateur ni l'application ne sont signés ou notarisés par Apple.
 Sous Windows, lancer le setup utilisateur Inno Setup, ou, depuis l'archive
 extraite, `Install-Ft_Next.cmd` / `Install-Ft_Next.ps1`.
 Le runtime embarqué est utilisé dans tous les cas, sans téléchargement npm/build.
@@ -71,6 +81,7 @@ Les destinations par défaut sont :
 
 - Linux : `~/.local/share/ft_next`
 - Windows : `%LOCALAPPDATA%\Ft_Next`
+- macOS : `~/Library/Application Support/Ft_Next`
 
 Ces chemins sont des identifiants persistants depuis la release suivant 0.1.1 ;
 ne plus les renommer sans migration. Des raccourcis utilisateur sont créés si

@@ -70,12 +70,15 @@ test('le lanceur shell conserve les chemins, arguments et codes retour avec le b
 
 test('la cible et le manifeste sont strictement validés', () => {
   assert.doesNotThrow(() => assertPackagingTarget('linux', 'x64'));
-  assert.throws(() => assertPackagingTarget('darwin', 'arm64'), /linux\/x64/);
+  assert.doesNotThrow(() => assertPackagingTarget('darwin', 'arm64'));
+  assert.throws(() => assertPackagingTarget('darwin', 'x64'), /darwin\/arm64/);
   assert.throws(() => assertPackagingTarget('linux', 'arm64'), /linux\/x64/);
   assert.deepEqual(makeReleaseManifest('1.2.3', 'v22.23.5', 'a'.repeat(64)), {
     name: 'Ft_Next', version: '1.2.3', platform: 'linux-x64', node: 'v22.23.5',
     nodeArchiveSha256: 'a'.repeat(64),
   });
+  assert.equal(makeReleaseManifest('1.2.3', 'v22.23.5', 'a'.repeat(64), 'darwin-arm64').platform, 'darwin-arm64');
+  assert.throws(() => makeReleaseManifest('1.2.3', 'v22.23.5', 'a'.repeat(64), 'darwin-x64' as any), /Plateforme portable invalide/);
   assert.throws(() => makeReleaseManifest('1.2.3', 'v22.23.5', 'bad'), /SHA256 Node invalide/);
 });
 

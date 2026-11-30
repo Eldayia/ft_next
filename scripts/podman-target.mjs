@@ -7,11 +7,14 @@ function checkedJSON(result) {
   if (result.error || result.status !== 0) throw new Error('PODMAN_PROBE_FAILED');
   try { return JSON.parse(result.stdout); } catch { throw new Error('PODMAN_PROBE_INVALID'); }
 }
-function normalizedFile(value) {
+// Windows and macOS have no local engine: Podman always drives a local VM
+// (podman machine) through an SSH connection that must be proven local.
+export const usesPodmanMachine = (platform = process.platform) => platform === 'win32' || platform === 'darwin';
+function normalizedFile(value, platform) {
   if (typeof value !== 'string' || !value) throw new Error('PODMAN_IDENTITY_MISSING');
-  return path.win32.normalize(value).toLowerCase();
+  return platform === 'win32' ? path.win32.normalize(value).toLowerCase() : path.posix.normalize(value);
 }
-function validateWindowsEndpoint(machine, connection, {allowStopped = false} = {}) {
+function validateWindowsEndpoint(machine, connection, {allowStopped = false, platform = 'win32'} = {}) {
   if (!machine || !connection || typeof machine.Name !== 'string' || !machine.Name ||
       !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(machine.Name) ||
       typeof machine.Rootful !== 'boolean' ||
@@ -26,15 +29,15 @@ function validateWindowsEndpoint(machine, connection, {allowStopped = false} = {
       uri.password || uri.search || uri.hash || !ssh || !Number.isInteger(ssh.Port) ||
       ssh.Port < 1 || ssh.Port > 65535 || Number(uri.port || 22) !== ssh.Port ||
       decodeURIComponent(uri.username) !== user ||
-      normalizedFile(connection.Identity) !== normalizedFile(ssh.IdentityPath))
+      normalizedFile(connection.Identity, platform) !== normalizedFile(ssh.IdentityPath, platform))
     throw new Error('PODMAN_REMOTE_CONNECTION_REFUSED');
   const socket = decodeURIComponent(uri.pathname);
   if (machine.Rootful ? socket !== '/run/podman/podman.sock' : !/^\/run\/user\/[1-9]\d*\/podman\/podman\.sock$/.test(socket))
     throw new Error('PODMAN_MACHINE_SOCKET_MISMATCH');
   return {connection: connection.Name, argsPrefix: ['--connection', connection.Name], machine: machine.Name};
 }
-export function validateWindowsMachineConnection(machine, connection, {allowStopped = false, uid} = {}) {
-  const target = validateWindowsEndpoint(machine, connection, {allowStopped});
+export function validateWindowsMachineConnection(machine, connection, {allowStopped = false, uid, platform = 'win32'} = {}) {
+  const target = validateWindowsEndpoint(machine, connection, {allowStopped, platform});
   if (!machine.Rootful) {
     // InspectInfo has NO UID field. This value must come from the fixed local
     // machine SSH probe below, never from the connection URI or invented metadata.
@@ -59,7 +62,7 @@ export function resolvePodmanTarget({
   },
 } = {}) {
   if (OVERRIDES.some(name => env[name])) throw new Error('PODMAN_CONNECTION_OVERRIDE_REFUSED');
-  if (platform !== 'win32') {
+  if (!usesPodmanMachine(platform)) {
     const result = run(['info', '--format', '{{.Host.ServiceIsRemote}}']);
     if (result.error || result.status !== 0 || result.stdout.trim().toLowerCase() !== 'false')
       throw new Error('PODMAN_LOCAL_ENGINE_REQUIRED');
@@ -78,7 +81,7 @@ export function resolvePodmanTarget({
     for (const connection of connections) {
       if (env.FT_NEXT_PODMAN_CONNECTION && connection.Name !== env.FT_NEXT_PODMAN_CONNECTION) continue;
       try {
-        const target = validateWindowsEndpoint(machine, connection, {allowStopped: true});
+        const target = validateWindowsEndpoint(machine, connection, {allowStopped: true, platform});
         (machine.State.toLowerCase() === 'running' ? candidates : stopped).push({target, machine, connection});
       } catch {}
     }
@@ -95,20 +98,20 @@ export function resolvePodmanTarget({
       throw new Error('PODMAN_PROBE_INVALID');
     const matches = refreshed.filter(connection => connection.Name === target.connection);
     if (matches.length !== 1) throw new Error('PODMAN_LOCAL_MACHINE_AMBIGUOUS');
-    const validated = validateWindowsEndpoint(inspected[0], matches[0]);
+    const validated = validateWindowsEndpoint(inspected[0], matches[0], {platform});
     candidates.push({target: validated, machine: inspected[0], connection: matches[0]});
   }
   if (candidates.length !== 1) throw new Error('PODMAN_LOCAL_MACHINE_AMBIGUOUS');
   const selected = candidates[0];
   const uid = selected.machine.Rootful ? undefined : probeUID(selected.machine.Name);
-  const target = validateWindowsMachineConnection(selected.machine, selected.connection, {uid});
+  const target = validateWindowsMachineConnection(selected.machine, selected.connection, {uid, platform});
   const probe = run([...target.argsPrefix, 'info', '--format', '{{.Host.ServiceIsRemote}}']);
   if (probe.error || probe.status !== 0 || probe.stdout.trim().toLowerCase() !== 'true')
     throw new Error('PODMAN_PROBE_FAILED');
   return target;
 }
 export function podmanArgs(args, env = process.env, platform = process.platform) {
-  if (platform !== 'win32') return [...args];
+  if (!usesPodmanMachine(platform)) return [...args];
   const name = env.FT_NEXT_PODMAN_CONNECTION;
   if (typeof name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(name))
     throw new Error('PODMAN_VALIDATED_CONNECTION_REQUIRED');

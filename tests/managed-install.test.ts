@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 // Keep the runtime-only installer independent of the TypeScript toolchain.
 const moduleUrl = new URL('../scripts/install-managed.mjs', import.meta.url);
-const { installManaged, defaultInstallTarget, linuxDesktopEntry, windowsShortcutScript } = await import(moduleUrl.href);
+const { installManaged, defaultInstallTarget, linuxDesktopEntry, windowsShortcutScript, macosAppBundle } = await import(moduleUrl.href);
 const repo = fileURLToPath(new URL('..', import.meta.url));
 
 async function assertSameDirectory(actual: string, requested: string) {
@@ -119,7 +119,7 @@ async function fixture(t: TestContext, platform = 'linux-x64') {
 }
 
 test('installation neuve hors ligne : même payload, chemins espaces/Unicode, metadata privée atomique', async t => {
-  for (const platform of ['linux-x64', 'win32-x64']) {
+  for (const platform of ['linux-x64', 'win32-x64', 'darwin-arm64']) {
     const { source, target } = await fixture(t, platform);
     const result = await installManaged({ source, target, platform, shortcuts: false });
     await assertSameDirectory(result.target, target);
@@ -154,6 +154,7 @@ test('racines historiques par défaut, indépendantes des noms de marque et de X
     path.join(appdata, 'Ft_Next'));
   assert.throws(() => defaultInstallTarget('win32-x64', {}, home), /LOCALAPPDATA/);
   assert.throws(() => defaultInstallTarget('darwin-x64', {}, home), /Plateforme/);
+  assert.equal(defaultInstallTarget('darwin-arm64', {}, home), path.join(home, 'Library', 'Application Support', 'Ft_Next'));
 });
 
 test('refuse source=cible et tout recouvrement, sans créer ni déplacer de fichiers', async t => {
@@ -377,7 +378,7 @@ test('format .desktop échappe pourcentages, guillemets, dollars, backticks et s
 
 test('CLI offline --source --target --no-shortcuts fonctionne sans Node système, npm ou Podman sur PATH', async t => {
   const platform = `${process.platform}-${process.arch}`;
-  if (!['linux-x64', 'win32-x64'].includes(platform)) return t.skip('host unsupported');
+  if (!['linux-x64', 'win32-x64', 'darwin-arm64'].includes(platform)) return t.skip('host unsupported');
   const { source, target, temporary } = await fixture(t, platform);
   const home = path.join(temporary, 'home jamais touché');
   const result = spawnSync(process.execPath, [
@@ -395,7 +396,7 @@ test('CLI offline --source --target --no-shortcuts fonctionne sans Node système
 
 test('CLI journal durable exclusif : diagnostic complet hors payload, sans secrets', async t => {
   const platform = `${process.platform}-${process.arch}`;
-  if (!['linux-x64', 'win32-x64'].includes(platform)) return t.skip('host unsupported');
+  if (!['linux-x64', 'win32-x64', 'darwin-arm64'].includes(platform)) return t.skip('host unsupported');
   const { source, target, temporary } = await fixture(t, platform);
   const logfile = path.join(temporary, 'diagnostic durable été', 'failure.log');
   await rm(path.join(source, 'bootstrap.mjs'));
@@ -597,4 +598,34 @@ test('wrappers et setup : runtime embarqué, privilèges user, pas npm/build/ins
   assert.match(inno, /SaveStringToFile\(LogFile/);
   for (const script of [linux, ps, cmd, inno])
     assert.doesNotMatch(script, /(?:sudo|winget|npm (?:ci|install|run build)|podman (?:start|machine|volume rm)|Remove-Item)/i);
+});
+
+test('bundle .app macOS : exécutable shell constant, chemin échappé pour sh, plist sans interpolation', () => {
+  const bundle = macosAppBundle("/Users/été/Library/Application Support/it's $HOME `x`/Ft_Next", '1.2.3<&>');
+  assert.equal(bundle.executable,
+    "#!/bin/sh\nexec /bin/sh '/Users/été/Library/Application Support/it'\\''s $HOME `x`/Ft_Next/launch-desktop.sh'\n");
+  assert.match(bundle.infoPlist, /<key>CFBundleExecutable<\/key><string>Ft_Next<\/string>/);
+  assert.match(bundle.infoPlist, /<key>CFBundleIdentifier<\/key><string>com\.ft_next\.training<\/string>/);
+  assert.match(bundle.infoPlist, /<string>1\.2\.3&lt;&amp;&gt;<\/string>/);
+  assert.doesNotMatch(bundle.infoPlist, /Application Support/);
+});
+
+test('installation macOS : application créée dans ~/Applications, jamais écrasée', { skip: process.platform === 'win32' }, async t => {
+  const { source, target, temporary } = await fixture(t, 'darwin-arm64');
+  const applicationsDirectory = path.join(temporary, 'Applications utilisateur');
+  const result = await installManaged({ source, target, platform: 'darwin-arm64', applicationsDirectory });
+  assert.deepEqual(result.warnings, []);
+  const app = path.join(applicationsDirectory, 'Ft_Next.app');
+  const executable = path.join(app, 'Contents', 'MacOS', 'Ft_Next');
+  assert.equal(await readFile(executable, 'utf8'), macosAppBundle(result.target, '1.2.3').executable);
+  assert.equal((await stat(executable)).mode & 0o777, 0o755);
+  assert.equal(await readFile(path.join(app, 'Contents', 'Info.plist'), 'utf8'), macosAppBundle(result.target, '1.2.3').infoPlist);
+  assert.deepEqual((await readdir(applicationsDirectory)).sort(), ['Ft_Next.app']);
+  // A second installation elsewhere keeps the user's existing application bundle.
+  const other = await fixture(t, 'darwin-arm64');
+  const second = await installManaged({ source: other.source, target: other.target, platform: 'darwin-arm64', applicationsDirectory });
+  assert.equal(second.warnings.length, 1);
+  assert.match(second.warnings[0], /Application existante conservée/);
+  assert.equal(await readFile(executable, 'utf8'), macosAppBundle(result.target, '1.2.3').executable);
+  assert.deepEqual((await readdir(applicationsDirectory)).sort(), ['Ft_Next.app']);
 });

@@ -9,12 +9,12 @@ import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 
 // These build/release tools are plain Node ESM and intentionally need no tsx runtime.
-const {assembleRelease, buildInstaller, releaseNames, verifyIdentity, validateDraft, resolveReleaseRef} =
+const {assembleRelease, buildInstaller, releaseNames, verifyIdentity, validateDraft, resolveReleaseRef, MANIFESTS} =
   await import(new URL('../scripts/assemble-release.mjs', import.meta.url).href);
 const {nextVersion, planRelease, withVersion} =
   await import(new URL('../scripts/prepare-release.mjs', import.meta.url).href);
 const {windowsSetupArguments} = await import(new URL('../scripts/smoke-release.mjs', import.meta.url).href);
-const platforms = ['linux-x64', 'win32-x64'] as const;
+const platforms = ['linux-x64', 'win32-x64', 'darwin-arm64'] as const;
 const version = '1.2.3';
 const commit = 'a'.repeat(40);
 const fingerprint = 'b'.repeat(64);
@@ -63,9 +63,9 @@ async function mutateMetadata(directory: string, fn: (meta: any) => void) {
   await writeFile(filename, JSON.stringify(meta));
 }
 
-test('assemblage: deux plateformes, manifeste exact et SHA256SUMS exhaustif, aucun ancien asset', async t => {
+test('assemblage: trois plateformes, manifestes exacts et SHA256SUMS exhaustif, aucun ancien asset', async t => {
   const f = await fixture(t);
-  const {manifest, filenames} = await f.run();
+  const {manifest, manifests, filenames} = await f.run();
   assert.deepEqual(Object.keys(manifest).sort(), [
     'schema', 'repository', 'version', 'tag', 'commit', 'minUpdaterProtocol', 'stateCompatibility',
     'serviceFingerprint', 'artifacts',
@@ -78,15 +78,22 @@ test('assemblage: deux plateformes, manifeste exact et SHA256SUMS exhaustif, auc
   assert.equal(manifest.serviceFingerprint, fingerprint);
   assert.equal(manifest.minUpdaterProtocol, 1);
   assert.equal(manifest.stateCompatibility, 1);
-  assert.deepEqual(manifest.artifacts.map((a: {platform: string}) => a.platform), [...platforms]);
-  const expected = ['SHA256SUMS', 'update-manifest.json', ...platforms.flatMap(platform => {
+  // update-manifest.json keeps exactly the historical pair: 0.4.0 updaters reject anything else.
+  assert.deepEqual(manifest.artifacts.map((a: {platform: string}) => a.platform), ['linux-x64', 'win32-x64']);
+  assert.deepEqual(JSON.parse(await readFile(path.join(f.outputDir, 'update-manifest.json'), 'utf8')), manifest);
+  const mac = JSON.parse(await readFile(path.join(f.outputDir, 'update-manifest-darwin-arm64.json'), 'utf8'));
+  assert.deepEqual(mac, manifests['update-manifest-darwin-arm64.json']);
+  assert.deepEqual({...mac, artifacts: undefined}, {...manifest, artifacts: undefined});
+  assert.deepEqual(mac.artifacts.map((a: {platform: string}) => a.platform), ['darwin-arm64']);
+  assert.deepEqual(MANIFESTS.flatMap((m: {platforms: string[]}) => m.platforms).sort(), [...platforms].sort());
+  const expected = ['SHA256SUMS', 'update-manifest.json', 'update-manifest-darwin-arm64.json', ...platforms.flatMap(platform => {
     const names = releaseNames(version, platform);
     return [names.bundle, names.portable, names.installer];
   })].sort();
   assert.deepEqual(filenames, expected);
   assert.deepEqual((await readdir(f.outputDir)).sort(), expected);
   const lines = (await readFile(path.join(f.outputDir, 'SHA256SUMS'), 'utf8')).trimEnd().split('\n');
-  assert.equal(lines.length, 7);
+  assert.equal(lines.length, 3 * platforms.length + MANIFESTS.length);
   for (const line of lines) {
     const [sha, name] = line.split('  ');
     assert.ok(expected.includes(name));
@@ -97,11 +104,12 @@ test('assemblage: deux plateformes, manifeste exact et SHA256SUMS exhaustif, auc
 
 test('assemblage refuse une plateforme manquante ou dupliquée', async t => {
   const f = await fixture(t);
-  await assert.rejects(f.run({metadataDirs: [f.directories[0]]}), /Exactly two/);
-  await assert.rejects(f.run({metadataDirs: [f.directories[0], f.directories[0]]}), /Exactly two/);
+  await assert.rejects(f.run({metadataDirs: [f.directories[0]]}), /Exactly one distinct directory per platform/);
+  await assert.rejects(f.run({metadataDirs: f.directories.slice(0, 2)}), /Exactly one distinct directory per platform/);
+  await assert.rejects(f.run({metadataDirs: [f.directories[0], f.directories[0], f.directories[1]]}), /Exactly one distinct directory per platform/);
   const duplicate = path.join(f.root, 'duplicate linux');
   await cp(f.directories[0], duplicate, {recursive: true});
-  await assert.rejects(f.run({metadataDirs: [f.directories[0], duplicate]}), /Duplicate platform/);
+  await assert.rejects(f.run({metadataDirs: [f.directories[0], duplicate, f.directories[1]]}), /Duplicate platform/);
 });
 
 test('assemblage refuse plateforme inconnue et métadonnées dupliquées', async t => {
@@ -153,7 +161,7 @@ test('assemblage refuse commit incorrect ou non strict, versions et Node non ép
   await assert.rejects(f.run(), /Unexpected embedded Node version/);
 });
 
-test('assemblage ne réutilise jamais un dossier final existant et exige les deux installables', async t => {
+test('assemblage ne réutilise jamais un dossier final existant et exige tous les installables', async t => {
   const f = await fixture(t);
   await mkdir(f.outputDir);
   await writeFile(path.join(f.outputDir, 'keep'), 'user file');
@@ -162,6 +170,9 @@ test('assemblage ne réutilise jamais un dossier final existant et exige les deu
   await rm(f.outputDir, {recursive: true});
   await rm(path.join(f.directories[1], releaseNames(version, 'win32-x64').installer));
   await assert.rejects(f.run(), {code: 'ENOENT'});
+  const mac = await fixture(t);
+  await rm(path.join(mac.directories[2], releaseNames(version, 'darwin-arm64').installer));
+  await assert.rejects(mac.run(), {code: 'ENOENT'});
 });
 
 test('gardes: branche sans publication autorisée, tags lightweight/annotés existants exacts', async () => {
@@ -391,7 +402,7 @@ test('installable Linux autoextractible: payload inclus et arguments espaces/Uni
   await assert.rejects(buildInstaller(directory), /Installer output already exists/);
 });
 
-test('workflows: double packaging obligatoire, tests CI réutilisés avant packaging et permissions minimales', async () => {
+test('workflows: packaging Linux, Windows et macOS obligatoire, tests CI réutilisés avant packaging et permissions minimales', async () => {
   // Normalize so a CRLF checkout can never hide a contract change (see .gitattributes).
   const read = async (name: string) =>
     (await readFile(new URL(`../.github/workflows/${name}`, import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
@@ -402,15 +413,19 @@ test('workflows: double packaging obligatoire, tests CI réutilisés avant packa
   assert.match(release, /^  identity:\n    needs: prepare$/m);
   assert.match(release, /^  package-linux:\n    needs: \[prepare, identity, tests\]$/m);
   assert.match(release, /^  package-windows:\n    needs: \[prepare, identity, tests\]$/m);
-  assert.match(release, /needs: \[prepare, package-linux, package-windows\]/);
-  assert.match(release, /needs: \[prepare, package-linux, package-windows, assemble\]/);
+  assert.match(release, /^  package-macos:\n    needs: \[prepare, identity, tests\]\n    runs-on: macos-15$/m);
+  assert.match(release, /needs: \[prepare, package-linux, package-windows, package-macos\]/);
+  assert.match(release, /needs: \[prepare, package-linux, package-windows, package-macos, assemble\]/);
+  assert.match(release, /--metadata-dir release-input\/macos/);
+  assert.match(release, /release-final\/update-manifest-darwin-arm64\.json/);
+  assert.match(ci, /^        os: \[windows-2025, macos-15\]$/m);
   // The pipeline runs on the commit `prepare` produced, never on a floating ref.
   assert.doesNotMatch(release, /RELEASE_COMMIT: \$\{\{ github\.sha \}\}/);
   const checkouts = release.match(/actions\/checkout@/g)!.length;
   assert.equal(release.match(/^          ref: \$\{\{ needs\.prepare\.outputs\.sha \}\}$/gm)!.length, checkouts - 1);
   assert.equal(ci.match(/^          ref: \$\{\{ inputs\.ref \}\}$/gm)!.length, ci.match(/actions\/checkout@/g)!.length);
   assert.match(ci, /^    inputs:\n      # [^\n]*\n      ref:\n/m);
-  for (const job of ['identity', 'package-linux', 'package-windows', 'assemble'])
+  for (const job of ['identity', 'package-linux', 'package-windows', 'package-macos', 'assemble'])
     assert.match(release.slice(release.indexOf(`\n  ${job}:`)), /RELEASE_COMMIT: \$\{\{ needs\.prepare\.outputs\.sha \}\}\n\s+RELEASE_REF: \$\{\{ needs\.prepare\.outputs\.ref \}\}\n\s+PUBLISH_REQUESTED: \$\{\{ needs\.prepare\.outputs\.publish \}\}/);
   assert.match(release, /^    if: needs\.prepare\.outputs\.publish == 'true'$/m);
   assert.match(release, /^  group: \$\{\{ \(github\.event_name == 'push' \|\| inputs\.publish\) && 'release-publish' \|\| /m);

@@ -6,7 +6,7 @@ import {root} from './db.js';
 import {classify,iso} from '../core/engine.js';
 import {validateRunSpec,compileArgs,linkArgs,forbiddenSymbols,definedLibcSymbols,prototypeNames,judgeCase,caseExecArgs} from './runner-plan.js';
 import type {Exercise,Run} from '../core/types.js';
-import {podmanArgs} from '../../scripts/podman-target.mjs';
+import {podmanArgs,usesPodmanMachine} from '../../scripts/podman-target.mjs';
 export const sourceHash=(source:string)=>createHash('sha256').update(source).digest('hex');
 function command(args:string[],timeout=15000,stdin?:string):Promise<{code:number;out:string;err:string}>{return new Promise((resolve,reject)=>{
  const child=spawn('podman',podmanArgs(args),{stdio:['pipe','pipe','pipe']});let out='',err='',overflow=false;const timer=setTimeout(()=>{child.kill('SIGKILL');},timeout);
@@ -24,7 +24,7 @@ export async function runCode(e:Exercise,source:string):Promise<Run>{
  validateRunSpec(e);
  dir=await mkdtemp(path.join(root,'.local/run-'));await chmod(dir,0o755);await writeFile(path.join(dir,'user.c'),source);await writeFile(path.join(dir,'prototype.h'),e.prototype+'\n');await writeFile(path.join(dir,'harness.c'),e.harness);
  const image=(await readFile(path.join(root,'.local/runner-image'),'utf8')).trim();
- const start=await command(['run','-d','--rm','--name',name,'--network=none','--read-only','--cap-drop=ALL','--security-opt=no-new-privileges','--security-opt',`seccomp=${path.join(root,'scripts/seccomp-runner.json')}`,'--pids-limit=32','--cpus=.75','--memory=192m','--memory-swap=192m','--ulimit','nofile=64:64','--ulimit','fsize=4194304:4194304','--user=1000:1000','--tmpfs','/work:rw,exec,size=32m,mode=1777','--tmpfs','/tmp:rw,noexec,size=8m,mode=1777','-v',`${dir}:/input:${process.platform==='win32'?'ro':'ro,Z'}`,image,'sleep','60']);
+ const start=await command(['run','-d','--rm','--name',name,'--network=none','--read-only','--cap-drop=ALL','--security-opt=no-new-privileges','--security-opt',`seccomp=${path.join(root,'scripts/seccomp-runner.json')}`,'--pids-limit=32','--cpus=.75','--memory=192m','--memory-swap=192m','--ulimit','nofile=64:64','--ulimit','fsize=4194304:4194304','--user=1000:1000','--tmpfs','/work:rw,exec,size=32m,mode=1777','--tmpfs','/tmp:rw,noexec,size=8m,mode=1777','-v',`${dir}:/input:${usesPodmanMachine()?'ro':'ro,Z'}`,image,'sleep','60']);
  if(start.code!==0)throw new Error('Runner indisponible : '+start.err.slice(0,300));
  const compile=await command(['exec',name,'timeout','12','cc',...compileArgs(e,'/input/prototype.h','/input/user.c','/work/user.o')]);
  if(compile.code!==0){result.category=compile.code===124?'timeout':classify(compile.err,compile.code,'','');result.compileOutput=compile.err||'La compilation a dépassé son délai.';return result;}

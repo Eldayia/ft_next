@@ -28,7 +28,7 @@ class FakeChild extends EventEmitter {
   unref() {}
 }
 const temporary = async () => {
-  const parent = process.platform === 'win32' ? tmpdir() : '/tmp/opencode';
+  const parent = process.platform === 'linux' ? '/tmp/opencode' : tmpdir();
   await mkdir(parent, {recursive: true});
   return mkdtemp(path.join(parent, 'ft-next-supervisor-'));
 };

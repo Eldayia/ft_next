@@ -8,7 +8,7 @@
 
 [![CI](https://github.com/Eldayia/ft_next/actions/workflows/ci.yml/badge.svg)](https://github.com/Eldayia/ft_next/actions/workflows/ci.yml)
 [![Dernière release](https://img.shields.io/github/v/release/Eldayia/ft_next)](https://github.com/Eldayia/ft_next/releases)
-![Plateformes](https://img.shields.io/badge/plateformes-Linux%20%7C%20Windows-informational)
+![Plateformes](https://img.shields.io/badge/plateformes-Linux%20%7C%20Windows%20%7C%20macOS-informational)
 ![Node.js 22](https://img.shields.io/badge/Node.js-22-339933?logo=nodedotjs&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
@@ -23,7 +23,7 @@
 - [Fonctionnalités](#fonctionnalités)
 - [Installation](#installation)
   - [Prérequis](#prérequis)
-  - [Release Linux ou Windows](#release-linux-ou-windows)
+  - [Release Linux, Windows ou macOS](#release-linux-windows-ou-macos)
   - [Depuis les sources](#depuis-les-sources)
 - [Utilisation](#utilisation)
   - [Éditeur de code](#éditeur-de-code)
@@ -62,16 +62,16 @@ Ft_Next est une application locale d'entraînement au C. Elle propose des exerci
 
 ### Prérequis
 
-| Élément | Linux x64 | Windows 10/11 x64 |
-| --- | --- | --- |
-| Podman | Moteur local/rootless opérationnel (subuid/subgid, espaces de noms utilisateur) | Machine Podman locale avec WSL2 opérationnel |
-| Navigateur | Récent | Récent |
-| Internet | Premier démarrage (images des services) et mises à jour | Idem |
+| Élément | Linux x64 | Windows 10/11 x64 | macOS Apple Silicon (12+) |
+| --- | --- | --- | --- |
+| Podman | Moteur local/rootless opérationnel (subuid/subgid, espaces de noms utilisateur) | Machine Podman locale avec WSL2 opérationnel | Machine Podman locale créée (`podman machine init`) |
+| Navigateur | Récent | Récent | Récent |
+| Internet | Premier démarrage (images des services) et mises à jour | Idem | Idem |
 
 > [!IMPORTANT]
 > Podman est un prérequis à préparer séparément. Les installateurs Ft_Next n'installent ni Podman, ni paquets système, ne demandent pas `sudo` et ne créent pas de machine Podman. Sur un poste administré, fais valider cette préparation par ton support informatique.
 
-### Release Linux ou Windows
+### Release Linux, Windows ou macOS
 
 Les releases sont publiées sur la page [Releases](https://github.com/Eldayia/ft_next/releases). Remplace `VERSION` par la version stable exacte et vérifie les sommes SHA-256 avec `SHA256SUMS` avant d'exécuter un fichier.
 
@@ -79,16 +79,17 @@ Les releases sont publiées sur la page [Releases](https://github.com/Eldayia/ft
 | --- | --- | --- |
 | Linux x64 | `Ft_Next-vVERSION-linux-x64.tar.gz`, puis `./launch.sh` | `Ft_Next-vVERSION-linux-x64-install.run` |
 | Windows x64 | `Ft_Next-vVERSION-win32-x64.zip`, puis `launch.cmd` | `Ft_Next-vVERSION-win32-x64-setup.exe` |
+| macOS Apple Silicon | `Ft_Next-vVERSION-darwin-arm64.tar.gz`, puis `./launch.sh` | `sh Ft_Next-vVERSION-darwin-arm64-install.run` |
 
 - Les archives embarquent **Node.js 22.23.5** et l'application préconstruite : aucun Node, npm ou build n'est requis sur ton poste.
-- Les chemins d'installation par défaut sont `~/.local/share/ft_next` (Linux) et `%LOCALAPPDATA%\Ft_Next` (Windows).
+- Les chemins d'installation par défaut sont `~/.local/share/ft_next` (Linux), `%LOCALAPPDATA%\Ft_Next` (Windows) et `~/Library/Application Support/Ft_Next` (macOS, avec `~/Applications/Ft_Next.app`).
 - Les installateurs refusent une cible existante, active ou située dans un checkout Git. Ne supprime pas et ne déplace pas une ancienne installation pour contourner ce refus.
 
 > [!WARNING]
 > **Le setup Windows n'est pas signé** : aucun certificat n'est fourni. Windows SmartScreen peut afficher un avertissement ou bloquer l'exécution.
 
 > [!NOTE]
-> La distribution Linux/Windows est en cours de validation finale. Le détail des procédures est dans [docs/INSTALLATION.md](docs/INSTALLATION.md) et [docs/PORTABLE-LINUX.md](docs/PORTABLE-LINUX.md).
+> La distribution Linux/Windows/macOS est en cours de validation finale. Le détail des procédures est dans [docs/INSTALLATION.md](docs/INSTALLATION.md), [docs/PORTABLE-LINUX.md](docs/PORTABLE-LINUX.md) et [docs/PORTABLE-MACOS.md](docs/PORTABLE-MACOS.md). Sous macOS, Podman doit disposer d'une machine locale (`podman machine init`) ; l'installateur et l'archive ne sont ni signés ni notarisés par Apple.
 
 ### Depuis les sources
 
@@ -119,7 +120,7 @@ FT_NEXT_PORT=4400 npm start
 ```
 
 > [!TIP]
-> Une release tourne en arrière-plan : aucun terminal à garder ouvert. Pour l'arrêter, utilise **Quitter Ft_Next** dans le menu latéral (avec confirmation), ou depuis la racine de Ft_Next : `runtime/bin/node scripts/supervisor.mjs --stop` (Linux) ou `runtime\node.exe scripts\supervisor.mjs --stop` (Windows). Un second lancement ouvre l'instance déjà en marche. Quitter arrête aussi le conteneur PostgreSQL `ft-next-db` (`podman stop` ; données et volume `ft-next-postgres` conservés). Fermer seulement l'onglet du navigateur n'arrête pas le serveur.
+> Une release tourne en arrière-plan : aucun terminal à garder ouvert. Pour l'arrêter, utilise **Quitter Ft_Next** dans le menu latéral (avec confirmation), ou depuis la racine de Ft_Next : `runtime/bin/node scripts/supervisor.mjs --stop` (Linux, macOS) ou `runtime\node.exe scripts\supervisor.mjs --stop` (Windows). Un second lancement ouvre l'instance déjà en marche. Quitter arrête aussi le conteneur PostgreSQL `ft-next-db` (`podman stop` ; données et volume `ft-next-postgres` conservés). Fermer seulement l'onglet du navigateur n'arrête pas le serveur.
 
 > [!NOTE]
 > Les raccourcis Linux et Windows créés à l'installation ne sont pas réécrits par la mise à jour automatique. Un raccourci créé par la 0.1.1 lance l'ancienne installation (ancien nom, terminal ouvert) : supprime-le avant d'installer la release suivante, qui ne remplace jamais un raccourci existant, ou lance `launch-desktop.sh` / `launch-desktop.cmd`. Avant de désinstaller la 0.1.1, exporte ta progression (**Compte et réglages** → **Exporter ma progression**) puis importe-la dans la nouvelle installation ; arrête et supprime l'ancien conteneur `next-friends-db` (il occupe `127.0.0.1:54330`) et ne supprime l'ancien volume qu'après cet export. Détails : `docs/RELEASES.md`.
@@ -215,7 +216,7 @@ Une release publiée est aussi une source de mise à jour : Ft_Next peut propose
 - Conserve le **même chemin racine**, le dossier `.local/` et les volumes Podman.
 - Le retour arrière protège le code, **pas la base de données** : exporte ta progression avant une mise à jour.
 
-**Publier une version** : lance le workflow *Portable and installable release* sur `main` avec `publish=true` et un niveau `bump` (`patch`, `minor`, `major`) ou une `version` explicite. Le workflow fixe la version, crée le commit et le tag, teste, puis publie les paquets Linux et Windows dans la même exécution :
+**Publier une version** : lance le workflow *Portable and installable release* sur `main` avec `publish=true` et un niveau `bump` (`patch`, `minor`, `major`) ou une `version` explicite. Le workflow fixe la version, crée le commit et le tag, teste, puis publie les paquets Linux, Windows et macOS dans la même exécution :
 
 ```sh
 gh workflow run release.yml --ref main -f publish=true -f bump=patch
@@ -229,6 +230,7 @@ Le détail des assets, du protocole de mise à jour et de la publication est dan
 | --- | --- |
 | [INSTALLATION.md](docs/INSTALLATION.md) | Parcours d'installation, données à préserver, transition |
 | [PORTABLE-LINUX.md](docs/PORTABLE-LINUX.md) | Archive portable Linux x64 |
+| [PORTABLE-MACOS.md](docs/PORTABLE-MACOS.md) | Portable et installateur macOS Apple Silicon |
 | [RELEASES.md](docs/RELEASES.md) | Assets de release, mises à jour intégrées |
 | [RUNNER_SECURITY.md](docs/RUNNER_SECURITY.md) | Isolation du runner C |
 | [CONTENT_FORMAT.md](docs/CONTENT_FORMAT.md) | Format des exercices et des leçons |
@@ -246,6 +248,6 @@ Le détail des assets, du protocole de mise à jour et de la publication est dan
 - Ft_Next est une édition locale pour un usage entre amis : pas d'application mobile, pas de synchronisation cloud, pas de connexion OAuth 42.
 - Les profils ne sont pas des comptes en ligne. Les données restent sur l'ordinateur.
 - La projection d'examen est une estimation prudente, jamais une prédiction de note.
-- La distribution Linux/Windows, les mises à jour intégrées et les workflows de release sont en cours de validation finale (voir [PROJECT_STATUS.md](PROJECT_STATUS.md)).
-- Sous Windows, seule une connexion vérifiée vers une machine Podman locale est acceptée.
+- La distribution Linux/Windows/macOS, les mises à jour intégrées et les workflows de release sont en cours de validation finale (voir [PROJECT_STATUS.md](PROJECT_STATUS.md)).
+- Sous Windows et macOS, seule une connexion vérifiée vers une machine Podman locale est acceptée.
 - Ne supprime pas le volume Podman `ft-next-postgres` ni le conteneur `ft-next-db` : ils contiennent la base de données.

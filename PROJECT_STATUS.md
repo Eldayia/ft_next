@@ -38,7 +38,8 @@ Le code du chantier comporte désormais :
   helper hors payload, journal, sauvegarde du code et récupération/rollback.
   Ce mécanisme n'est ni une signature des releases ni une sauvegarde PostgreSQL.
 - Workflows prévus pour tests complets/E2E sous Linux, build/tests purs et
-  packaging/smoke natifs sous Windows ; assemblage des deux plateformes avant
+  packaging/smoke natifs sous Windows et macOS Apple Silicon (`macos-15`) ;
+  assemblage des trois plateformes (manifeste macOS séparé) avant
   publication du brouillon. `contents: write` est limité au job de publication.
 
 **Ces éléments ne constituent pas des validations acquises.** À confirmer par la
