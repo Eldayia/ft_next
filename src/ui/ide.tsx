@@ -138,7 +138,7 @@ export function ExternalIdeSettings(){
     {error&&<p role="alert" className="error">{error}</p>}
     {info&&<>
       <p className="footnote">Dossier des rendus : <code>{info.workspaceRoot??'indisponible'}</code>{info.workspaceError?` (${info.workspaceError})`:''}</p>
-      <ul className="ide-list">{list.map(e=><li key={e.id}><strong>{e.label}</strong> · {e.available?'détecté':'indisponible'}{!e.available&&e.reason?` — ${e.reason}`:''}</li>)}</ul>
+      <ul className="ide-list">{list.map(e=><li key={e.id} className={e.available?'available':'unavailable'}><span className="status-dot" aria-hidden="true"/><strong>{e.label}</strong><small>{e.available?'détecté':'indisponible'}{!e.available&&e.reason?` — ${e.reason}`:''}</small></li>)}</ul>
       <label className="settings-grid"><span>Éditeur préféré</span><select aria-label="Éditeur externe préféré" value={prefs.externalEditor} onChange={event=>setPrefs({externalEditor:event.target.value})}>
         <option value="">Aucun</option>{list.filter(e=>e.kind!=='folder'&&e.available).map(e=><option key={e.id} value={e.id}>{e.label}</option>)}
       </select></label>

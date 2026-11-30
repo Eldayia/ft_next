@@ -35,6 +35,9 @@ export function SessionIntro({kind,data,busy,action,onStart,onReview}:any){
     <p className="intro">
       {sim?'Un cadre fixe. Le bilan vient après.':'Une courte séquence de trois à six exercices, environ vingt minutes, choisie selon ton niveau.'}
     </p>
+    {sim&&(data.examProfiles?.length??0)>1&&<div className="filters profile-picker" role="group" aria-label="Profil de simulation">
+        {data.examProfiles.map((p:any)=><button key={p.id} type="button" aria-pressed={p.id===profile.id} className={p.id===profile.id?'active':''} onClick={()=>setProfileId(p.id)}>{p.title}</button>)}
+      </div>}
     <div className="recommendation">
       <span className="pill">
         {sim
@@ -51,9 +54,6 @@ export function SessionIntro({kind,data,busy,action,onStart,onReview}:any){
           ? profile.description
           : 'Les bases fragiles, les révisions dues et les automatismes à renforcer guident la sélection.'}
       </p>
-      {sim&&(data.examProfiles?.length??0)>1&&<div className="filters profile-picker" role="group" aria-label="Profil de simulation">
-        {data.examProfiles.map((p:any)=><button key={p.id} type="button" aria-pressed={p.id===profile.id} className={p.id===profile.id?'active':''} onClick={()=>setProfileId(p.id)}>{p.title}</button>)}
-      </div>}
       {sim && !isDefault && (
         <ul className="rules">
           {profile.rules.map((r:string)=><li key={r}>{r}</li>)}
@@ -86,7 +86,7 @@ export function SessionIntro({kind,data,busy,action,onStart,onReview}:any){
         onClick={()=>action(async()=>{const d=await api('/sessions',sim&&!isDefault?{kind,profileId:profile.id}:{kind});onStart(d.session.id);})}>
         {sim?'Commencer la simulation':'Lancer le Sprint'} →
       </button>
-      {data.attempts.some((a:any)=>a.status==='active')&&<p className="footnote">Termine d\'abord ta tentative en cours.</p>}
+      {data.attempts.some((a:any)=>a.status==='active')&&<p className="footnote">Termine d’abord ta tentative en cours.</p>}
     </div>
     {previous.length>0&&<>
       <h2>Sessions précédentes</h2>

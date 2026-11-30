@@ -22,7 +22,7 @@ Le choix (un id ou `system`, qui prend Mocha ou Latte selon `prefers-color-schem
 
 ## Jetons sémantiques
 
-`--bg`, `--bg-soft` (barre latérale, en-tête, barre d'éditeur), `--bg-inset` (champs, code, éditeur), `--surface` (cartes), `--raised` / `--raised-hover`, `--border` / `--border-strong`, `--text`, `--text-soft`, `--muted`, `--subtle`, `--faint`, `--accent`, `--accent-text`, `--on-accent`, `--success` / `--danger` / `--warning` (remplissages, points) et `--success-text` / `--danger-text` / `--warning-text` (texte), `--code-accent`, `--code-error`, `--caret`, `--selection`, `--shadow`, `--scrim`.
+`--bg`, `--bg-soft` (barre latérale, barre d'éditeur ; l'en-tête est un `--bg` translucide flouté), `--bg-inset` (champs, code, éditeur), `--surface` (cartes), `--raised` / `--raised-hover`, `--border` / `--border-strong`, `--text`, `--text-soft`, `--muted`, `--subtle`, `--faint`, `--accent`, `--accent-text`, `--on-accent`, `--success` / `--danger` / `--warning` (remplissages, points) et `--success-text` / `--danger-text` / `--warning-text` (texte), `--code-accent`, `--code-error`, `--caret`, `--selection`, `--shadow`, `--scrim`.
 
 L'éditeur de code (`src/ui/code-editor/theme.ts`) utilise `--caret`, `--selection` et les jetons de coloration `--syntax-keyword`, `--syntax-type`, `--syntax-string`, `--syntax-number`, `--syntax-comment`, `--syntax-function`, `--syntax-preproc`, `--syntax-operator`. Sa taille et sa police viennent des variables `--editor-size` et `--editor-font` posées par `src/ui/code-editor.tsx`.
 
@@ -43,5 +43,6 @@ Pas de particules, vidéo de fond, gros halos ou gamification agressive. Les ani
 - Fil d'Ariane (`<nav aria-label="Fil d'Ariane"><ol>`) : parents en liens, page courante en `<span aria-current="page">`, jamais un titre.
 - Pendant une session active, la navigation est désactivée avec une explication ; le menu actif porte `aria-current`.
 - Raccourcis (inactifs dans un champ, pendant une session ou une mise à jour) : `Alt+1…5` (Maintenant, Apprendre, Simuler, Progrès, Compte, via `event.code`), `/` recherche, `?` aide, `Alt+U` notice de mise à jour, `Échap` retour depuis une fiche ou une leçon.
-- Mobile (< 760 px) : la barre latérale devient un bandeau ; Compte et réglages, le thème et Quitter y restent accessibles.
+- Le thème se choisit sur l'écran d'entrée et dans Compte et réglages (plus dans la barre latérale) ; le bas de la barre latérale réunit le profil et l'accès à Compte et réglages en un seul bouton.
+- Mobile (< 760 px) : la barre latérale devient un bandeau ; Compte et réglages et Quitter y restent accessibles.
 - Rien d'autre que la mise à jour en cours ne doit utiliser `inert`.

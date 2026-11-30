@@ -124,7 +124,7 @@ FT_NEXT_PORT=4400 npm start
 > [!NOTE]
 > Les raccourcis Linux et Windows créés à l'installation ne sont pas réécrits par la mise à jour automatique. Un raccourci créé par la 0.1.1 lance l'ancienne installation (ancien nom, terminal ouvert) : supprime-le avant d'installer la release suivante, qui ne remplace jamais un raccourci existant, ou lance `launch-desktop.sh` / `launch-desktop.cmd`. Avant de désinstaller la 0.1.1, exporte ta progression (**Compte et réglages** → **Exporter ma progression**) puis importe-la dans la nouvelle installation ; arrête et supprime l'ancien conteneur `next-friends-db` (il occupe `127.0.0.1:54330`) et ne supprime l'ancien volume qu'après cet export. Détails : `docs/RELEASES.md`.
 
-**Thème.** Le sélecteur (écran d'entrée et menu latéral) propose Catppuccin Mocha (défaut), Catppuccin Macchiato, Catppuccin Frappé, Catppuccin Latte (clair), Sombre classique, Clair neutre et Automatique (Mocha ou Latte selon ton appareil). Le choix est mémorisé dans le navigateur.
+**Thème.** Le sélecteur (écran d'entrée et **Compte et réglages**) propose Catppuccin Mocha (défaut), Catppuccin Macchiato, Catppuccin Frappé, Catppuccin Latte (clair), Sombre classique, Clair neutre et Automatique (Mocha ou Latte selon ton appareil). Le choix est mémorisé dans le navigateur.
 
 **Navigation.** Chaque écran a son adresse (`#/apprendre/entrainement`, `#/simuler`, etc.) : le bouton Retour du navigateur, le rechargement et le fil d'Ariane fonctionnent.
 

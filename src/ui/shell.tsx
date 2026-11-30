@@ -95,9 +95,7 @@ export function Sidebar({route,go,locked,dueCount,username,canQuit,working}:{rou
     </nav>
     {locked&&<p className="session-lock" role="note">Session en cours : termine-la ou clôture-la pour naviguer.</p>}
     <div className="sidebar-bottom">
-      <div className="profile-button"><span className="avatar">{avatar}</span><div>{username}<small>Profil local</small></div></div>
-      <button className="nav-item" aria-current={current(route.page==='account')} aria-keyshortcuts={keyOf('account')} disabled={locked} onClick={()=>go({page:'account'})}><Icon name="account"/>Compte et réglages<kbd aria-hidden="true">{keyOf('account')}</kbd></button>
-      <ThemeSelect/>
+      <button className="nav-item account-item" aria-current={current(route.page==='account')} aria-keyshortcuts={keyOf('account')} disabled={locked} onClick={()=>go({page:'account'})}><span className="avatar" aria-hidden="true">{avatar}</span><span className="account-label"><span className="account-name">{username}</span>Compte et réglages</span><kbd aria-hidden="true">{keyOf('account')}</kbd></button>
       {canQuit&&<QuitControl working={working}/>}
     </div>
   </aside>;

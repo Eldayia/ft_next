@@ -31,7 +31,7 @@ export function TrainingCatalog({data,section,track:routeTrack,level:routeLevel,
   const notions=notionsOf(filterCatalog(scoped,{track,level}));
   if(notion&&!notions.some(n=>n.name===notion))notions.push({name:notion,count:0});
 
-  const cards=(items:any[])=><div className="exercise-grid">{items.map(e=><button className="exercise-card" key={e.id} onClick={()=>onOpen(e.id)}><div className="row between"><span className="code-symbol"><Icon name="code"/></span>{badge(e.color)}</div><h3>{e.title}</h3><p>{e.category} <span className="separator">/</span> {e.estimatedMinutes} min</p><div className="row between"><small>{!e.available?'Bientôt disponible':'Niveau interne '+e.difficulty}</small><span className="placement-badge">{placementBadge(e,track)}</span><Icon name="arrow"/></div></button>)}</div>;
+  const cards=(items:any[])=><div className="exercise-grid">{items.map(e=><button className="exercise-card" key={e.id} onClick={()=>onOpen(e.id)}><div className="card-head"><h3>{e.title}</h3><Icon name="arrow"/></div><p>{e.category} · {e.estimatedMinutes} min{!e.available&&' · bientôt disponible'}</p><div className="card-foot">{badge(e.color)}<span className="placement-badge">{placementBadge(e,track)}</span></div></button>)}</div>;
   const groups=track&&track!=='fondamentaux'?groupByLevel(list,track,level):null;
 
   return <>
