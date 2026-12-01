@@ -198,8 +198,16 @@ test('build-server : bundle ESM relocalisable, paquets npm et scripts MJS extern
   const map = JSON.parse(await readFile(`${outfile}.map`, 'utf8'));
   assert.ok(map.sources.length > 0 && map.sources.every((source: string) => !path.isAbsolute(source)), 'portable sourcemap');
   // A bundle written elsewhere would address the scripts by a machine-specific
-  // path: refused rather than shipped unrelocatable.
-  await assert.rejects(buildServer({ repo, outfile: path.join(temp, 'index.js') }), /non relocalisable/);
+  // path: refused before esbuild runs, identically on every OS (a post-build scan
+  // would depend on where the output sits relative to the repository), so nothing
+  // is written there. The contract location itself is enforced, not just "inside".
+  const outside = path.join(temp, 'index.js');
+  const misplaced = path.join(repo, 'dist', 'server', 'elsewhere.js');
+  for (const outfile of [outside, misplaced]) {
+    await assert.rejects(buildServer({ repo, outfile }), /Bundle non relocalisable/);
+    await assert.rejects(lstat(outfile), { code: 'ENOENT' });
+    await assert.rejects(lstat(`${outfile}.map`), { code: 'ENOENT' });
+  }
   // The CLI writes exactly dist/server/index.js and is idempotent.
   const run = () => spawnSync(process.execPath, [path.join(repo, 'scripts', 'build-server.mjs')], { encoding: 'utf8', cwd: temp });
   const first = run();

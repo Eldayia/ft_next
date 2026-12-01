@@ -329,9 +329,17 @@ test('direct services preflight refuses a remote default before creating local d
     '--import', path.resolve('node_modules/tsx/dist/loader.mjs'), path.join(root, 'scripts/services.ts'),
   ], {cwd: root, env, timeout: 5000}), process.platform === 'darwin' ? /PODMAN_PROBE_INVALID/ : /PODMAN_LOCAL_ENGINE_REQUIRED/);
   await assert.rejects(stat(path.join(root, '.local')), /ENOENT/);
+});
+test('direct server startup never probes Podman eagerly: engine validation belongs to the lazy runner only', async () => {
+  // Platform-independent (the services.ts preflight above is skipped on Windows): the
+  // server entry must neither import the Podman probe nor call it before listen().
   const index = await readFile(path.resolve('src/server/index.ts'), 'utf8');
-  assert.ok(index.indexOf('const target=resolvePodmanTarget()') < index.indexOf('await migrate()'));
-  assert.match(index, /usesPodmanMachine\(\)&&!managedLaunch\(\)/);
+  assert.doesNotMatch(index, /podman-target\.mjs/, 'index.ts must not import the Podman probe');
+  assert.doesNotMatch(index, /usesPodmanMachine\(|resolvePodmanTarget\(/, 'no eager Podman probe at startup');
+  // The validation itself is not dropped: the runner performs it on the first compilation only.
+  const runner = await readFile(path.resolve('src/server/runner.ts'), 'utf8');
+  assert.match(runner, /probe:\(\)\s*=>\s*resolvePodmanTarget\(\)/);
+  assert.match(runner, /await ensureRunner\(\)/);
 });
 test('the actual update router tracks its apply handler and excludes only its own accepted POST from the busy guard', async t => {
   const messages: string[] = [];

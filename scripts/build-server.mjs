@@ -36,6 +36,12 @@ function plainScripts(repo, outfile) {
 
 export async function buildServer({repo = defaultRepo, outfile = path.join(repo, SERVER_BUNDLE)} = {}) {
   repo = path.resolve(repo); outfile = path.resolve(outfile);
+  // Written anywhere else, the bundle would address the plain scripts through a
+  // machine-specific path: refused before esbuild runs, identically on every OS.
+  // The post-build scan alone is not enough: it only catches that path when the
+  // output directory shares nothing but the root with the repository.
+  if (outfile !== path.join(repo, SERVER_BUNDLE))
+    throw new Error(`Bundle non relocalisable : la sortie doit être ${SERVER_BUNDLE} dans le dépôt, et non ${outfile}.`);
   const result = await build({
     absWorkingDir: repo, entryPoints: [path.join(repo, SERVER_ENTRY)], outfile,
     bundle: true, platform: 'node', target: NODE_TARGET, format: 'esm', packages: 'external',
@@ -59,8 +65,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.error('build-server.mjs n’accepte aucun argument ; la sortie est dist/server/index.js.');
     process.exitCode = 1;
   } else {
+    // Logged with forward slashes on every OS, like SERVER_BUNDLE (Windows path.sep is a backslash).
     buildServer()
-      .then(result => console.log(`Serveur compilé : ${path.relative(defaultRepo, result.outfile)} (${result.modules} modules, ${result.bytes} octets)`))
+      .then(result => console.log(`Serveur compilé : ${path.relative(defaultRepo, result.outfile).split(path.sep).join('/')} (${result.modules} modules, ${result.bytes} octets)`))
       .catch(error => { console.error(error.message); process.exitCode = 1; });
   }
 }

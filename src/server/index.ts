@@ -10,14 +10,11 @@ import {createLifecycle,instanceId,managedLaunch} from './lifecycle.js';
 import {createUpdateService,validJobId} from './update-service.js';
 import {runnerBusy} from './runner.js';
 import {mutate} from './store.js';
-import {resolvePodmanTarget,usesPodmanMachine} from '../../scripts/podman-target.mjs';
 const startJobId=process.env.FT_NEXT_UPDATE_JOB_ID;
 if(startJobId!==undefined&&(!validJobId(startJobId)||!managedLaunch()))throw new Error('INVALID_UPDATE_RESTART');
-if(usesPodmanMachine()&&!managedLaunch()){
-  const target=resolvePodmanTarget();
-  if(!target.connection)throw new Error('PODMAN_VALIDATED_CONNECTION_REQUIRED');
-  process.env.FT_NEXT_PODMAN_CONNECTION=target.connection;
-}
+// Aucune sonde Podman au démarrage : la validation de l'engine (Linux) ou de la machine
+// locale (Windows/macOS) appartient au runner paresseux (src/server/runner.ts), à la première
+// compilation. Le démarrage direct reste ainsi possible sans Podman sur toute plateforme.
 // Une progression PostgreSQL héritée n'est jamais recouverte par une base vide :
 // la migration (scripts/migrate-postgres.mjs, lancée par runtime-services) doit avoir
 // réussi ; FT_NEXT_SKIP_PG_MIGRATION=1 est le seul contournement, assumé.
