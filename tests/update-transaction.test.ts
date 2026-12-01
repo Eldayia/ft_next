@@ -628,13 +628,17 @@ test('parent exit timeout preserves recovery and changes no managed file, withou
   let ownedHelperPid: number | undefined;
   try {
     const handoff = await prepareUpdateHandoff(f.root, f.jobId);
-    const bridge = await handoffParent(f, handoff, process.env, {delayExitMs: 2000, timeoutMs: 100});
+    // Two separate windows: the helper times out after 100ms while the parent keeps owning the
+    // runtime for 20s, and the journal is observed for up to 10s on a loaded runner, so the
+    // parent's scheduled exit (asserted below) can never race the observation or its assertions.
+    const bridge = await handoffParent(f, handoff, process.env, {delayExitMs: 20_000, timeoutMs: 100});
     parent = bridge.parent;
     ownedHelperPid = bridge.ready.helperPid;
     await bridge.begin();
     let job = await readUpdateJob(f.root, f.jobId);
-    for (let i = 0; i < 100 && !job.errorCode; i++) { await delay(20); job = await readUpdateJob(f.root, f.jobId); }
-    assert.equal(job.errorCode, 'SUPERVISOR_EXIT_TIMEOUT');
+    const deadline = Date.now() + 10_000;
+    while (!job.errorCode && Date.now() < deadline) { await delay(20); job = await readUpdateJob(f.root, f.jobId); }
+    assert.equal(job.errorCode, 'SUPERVISOR_EXIT_TIMEOUT', await fixtureDiagnostics(f.root, f.jobId, ownedHelperPid));
     assert.equal(job.phase, 'draining');
     assert.equal(parent.exitCode, null, 'timeout never kills the runtime-owning parent');
     await assert.rejects(lstat(updatePaths(f.root, f.jobId).backupRoot), {code: 'ENOENT'});
