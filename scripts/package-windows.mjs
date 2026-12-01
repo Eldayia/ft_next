@@ -55,8 +55,10 @@ const download = async (url, file) => {
 const work = await mkdtemp(path.join(os.tmpdir(), 'ft-next-package-windows-'));
 const stage = path.join(work, 'Ft_Next');
 try {
-  // Rebuild, even when dist/ already exists, before copying the application.
+  // Rebuild, even when dist/ already exists, before copying the application:
+  // Vite empties dist/, so the server bundle is compiled right after it.
   await npm(['run', 'build'], repo);
+  await exec(process.execPath, [path.join(repo, 'scripts', 'build-server.mjs')], { cwd: repo, shell: false });
   await download(`${official}/${release}/SHASUMS256.txt`, path.join(work, 'SHASUMS256.txt'));
   await download(`${official}/${release}/${nodeZip}`, path.join(work, nodeZip));
   const sums = await readFile(path.join(work, 'SHASUMS256.txt'), 'utf8');
@@ -86,6 +88,10 @@ try {
   const node = path.join(stage, 'runtime', 'node.exe');
   const { stdout } = await exec(node, ['--version'], { cwd: stage, shell: false });
   if (stdout.trim() !== release) throw new Error('Version du runtime embarqué incohérente.');
+  // The compiled server must parse under the embedded runtime, without any loader.
+  await exec(node, ['--check', path.join(stage, 'dist', 'server', 'index.js')], {
+    cwd: stage, shell: false, env: { ...process.env, PATH: '', NODE_PATH: '', NODE_OPTIONS: '' },
+  });
   const smoke = path.join(work, 'runtime-smoke.ts');
   await writeFile(smoke, 'enum Value { answer = 42 }; if (Value.answer !== 42) throw new Error("tsx smoke");\n');
   await exec(node, ['--import', pathToFileURL(path.join(stage, 'node_modules', 'tsx', 'dist', 'loader.mjs')).href, smoke], {

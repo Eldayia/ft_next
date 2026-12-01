@@ -7,7 +7,7 @@ Le runner utilise Podman avec :
 - filesystem du conteneur en lecture seule ;
 - capabilities supprimées ;
 - no-new-privileges ;
-- profil seccomp ;
+- seccomp : profil par défaut maintenu de Podman (liste d'autorisations), pas de profil maison — `scripts/seccomp-runner.json` reste présent tel quel pour la compatibilité de l'empreinte des services, mais il n'est plus passé au runner ;
 - limite de processus ;
 - limite CPU/RAM/swap ;
 - limites de fichiers ;
@@ -15,9 +15,11 @@ Le runner utilise Podman avec :
 - workspaces temporaires ;
 - timeout de compilation et d'exécution.
 
-Le code est monté en lecture seule dans le conteneur. Sous Linux, le montage est réétiqueté SELinux (`ro,Z`) ; sous Windows et macOS, il traverse le partage de fichiers de la machine Podman locale, sans réétiquetage (`ro`). Le runner ne possède aucun secret PostgreSQL.
+Le code est monté en lecture seule dans le conteneur. Sous Linux, le montage est réétiqueté SELinux (`ro,Z`) ; sous Windows et macOS, il traverse le partage de fichiers de la machine Podman locale, sans réétiquetage (`ro`). Le runner ne possède aucun secret et aucun accès à la base locale `.local/ft-next.db`.
 
 Les sorties sont plafonnées et les workspaces sont supprimés après chaque Run.
+
+L'image (`localhost/ft-next-runner:1`) est construite ou vérifiée à la **première compilation**, pas au démarrage de l'application : sans Podman, Ft_Next démarre et tout l'usage hors compilation reste disponible ; une compilation répond 503 `RUNNER_UNAVAILABLE` et la tentative ne reçoit ni Run ni Evidence ni maîtrise (Internet peut être nécessaire pour préparer l'image si elle est absente).
 
 ## Runner v2 : entrées et options venant du contenu
 

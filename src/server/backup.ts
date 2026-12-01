@@ -9,6 +9,33 @@ export type ExportFile={app:'Ft_Next';format:number;exportedAt:string;username:s
 const fail=(message:string)=>Object.assign(new Error(message),{status:400});
 const isObject=(v:unknown):v is Record<string,any>=>typeof v==='object'&&v!==null&&!Array.isArray(v);
 
+// Clés qui détournent les prototypes via [[Set]] (Object.assign, littéraux) : absentes de tout export légitime, refusées partout dans le JSON importé.
+const UNSAFE_KEYS=new Set(['__proto__','constructor','prototype']);
+// Un export réel s'arrête à 7 niveaux (attempts[].runs[].cases[]) ; au-delà, imbrication déraisonnable (JSON.parse accepte 200 000 niveaux, structuredClone lève alors un RangeError).
+const MAX_DEPTH=64;
+
+// Parcourt itérativement tout le graphe JSON (objets et tableaux) avant toute utilisation : aucune clé de prototype, aucune imbrication déraisonnable.
+function assertSafeJson(root:unknown){
+  const stack:[unknown,number][]=[[root,0]];
+  while(stack.length){
+    const [value,depth]=stack.pop()!;
+    if(typeof value!=='object'||value===null)continue;
+    if(depth>MAX_DEPTH)throw fail('Sauvegarde Ft_Next invalide : imbrication trop profonde.');
+    if(Array.isArray(value)){for(const item of value)stack.push([item,depth+1]);continue;}
+    for(const key of Object.keys(value)){
+      if(UNSAFE_KEYS.has(key))throw fail(`Sauvegarde Ft_Next invalide : clé « ${key} » interdite.`);
+      stack.push([(value as Record<string,unknown>)[key],depth+1]);
+    }
+  }
+}
+
+// Remplace le contenu de `target` par les seules propriétés propres énumérables de `source`, via defineProperty : aucun setter ([[Set]]) n'est déclenché, le prototype de `target` ne bouge pas.
+export function replaceState<T extends object>(target:T,source:T):T{
+  for(const key of Object.keys(target))delete (target as any)[key];
+  for(const key of Object.keys(source))Object.defineProperty(target,key,{value:(source as any)[key],enumerable:true,configurable:true,writable:true});
+  return target;
+}
+
 // Profil et données figées d'une session : toute valeur invalide est retirée, le score se rabat alors sur les points par position.
 const PROFILE_ID=/^[A-Za-z0-9._-]{1,64}$/;
 function normalizeProfileFields(session:Record<string,any>){
@@ -30,6 +57,7 @@ export function exportFile(username:string,state:LearnerState):ExportFile{
 export function importedState(file:unknown):LearnerState{
   if(!isObject(file)||(file.app!=='Ft_Next'&&file.app!=='next')||!isObject(file.state))throw fail('Ce fichier n’est pas une sauvegarde Ft_Next.');
   if(file.format!==EXPORT_FORMAT)throw fail('Cette sauvegarde provient d’une version de Ft_Next non prise en charge.');
+  assertSafeJson(file);
   const state=structuredClone(file.state) as LearnerState;
   if(state.schemaVersion!==1||!isObject(state.profile))throw fail('Sauvegarde Ft_Next invalide : version du profil inconnue.');
   for(const key of ['attempts','evidence','mistakes','sessions','events'] as const)if(!Array.isArray(state[key]))throw fail(`Sauvegarde Ft_Next invalide : « ${key} » manquant.`);

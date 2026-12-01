@@ -7,27 +7,31 @@
 
 ## Prérequis à préparer séparément
 
-- Linux x64 : bibliothèques compatibles avec le binaire officiel Node.js,
-  **Podman local/rootless opérationnel**, notamment subuid/subgid et espaces
-  de noms utilisateur.
+- Linux x64 : bibliothèques compatibles avec le binaire officiel Node.js ;
+  **Podman local/rootless opérationnel** (subuid/subgid, espaces de noms
+  utilisateur) requis seulement pour **compiler** (runner C) ou pour **migrer
+  une progression PostgreSQL héritée**.
 - Windows 10/11 x64 : **WSL2 et machine Podman locale déjà configurés et
-  opérationnels**. Leur installation, démarrage initial et autorisation relèvent
+  opérationnels** — requis dans les mêmes cas seulement (runner, migration
+  héritée). Leur installation, démarrage initial et autorisation relèvent
   d'une préparation séparée, éventuellement avec l'administrateur.
 - macOS Apple Silicon (arm64, macOS 12+) : **Podman et une machine Podman
-  locale déjà créée** (`podman machine init`). Une machine arrêtée est démarrée
-  au lancement ; aucune n'est créée ni réparée. Voir
-  [Portable et installable macOS](PORTABLE-MACOS.md).
+  locale déjà créée** (`podman machine init`), pour les mêmes cas seulement.
+  Une machine arrêtée est démarrée à la première compilation ; aucune n'est
+  créée ni réparée. Voir [Portable et installable macOS](PORTABLE-MACOS.md).
 - Un navigateur récent. La coordination des mises à jour entre onglets nécessite
   les API Web Locks et BroadcastChannel ; sans elles, l'application ne doit pas
   forcer une mise à jour intégrée.
-- Internet peut être nécessaire au premier démarrage pour les images de services
-  et ensuite pour rechercher/télécharger une mise à jour.
+- Internet n'est pas requis pour un premier lancement sans compilation : il
+  sert aux mises à jour et à la préparation de l'image du runner à la première
+  compilation si elle est absente.
 
 Les distributions embarquent **Node.js 22.23.5**, React/Express, l'interface
 préconstruite et les dépendances de production. Aucun Node/npm système, build,
 GTK/WebKit ou Python n'est requis pour ce nouveau parcours. Les installateurs
 n'installent pas de paquets système ni Podman, et ne créent/réparent pas
-silencieusement de VM ou de configuration WSL2.
+silencieusement de VM ou de configuration WSL2. Une racine fraîche démarre et
+fonctionne sans Podman ; les données vivent dans `.local/ft-next.db` (SQLite).
 
 ## Choisir portable ou installé
 
@@ -103,8 +107,8 @@ nécessite une procédure contrôlée **en place au même chemin** :
 
 1. Sauvegarder la progression depuis l'application, puis arrêter proprement
    l'application et vérifier les autres onglets/processus.
-2. Prévoir une copie de sécurité du code, des secrets/configurations `.local/`
-   et une sauvegarde PostgreSQL adaptée. Protéger les fichiers secrets.
+2. Prévoir une copie de sécurité du code et de `.local/` (la base vivante
+   `ft-next.db` s'y trouve, secrets compris). Protéger les fichiers secrets.
 3. Faire valider une migration compatible avec les verrous, l'identité de racine,
    les services et les données existantes avant tout remplacement.
 
@@ -113,13 +117,39 @@ Ne pas fabriquer manuellement un marqueur d'installation, supprimer `.git`,
 réinstaller à côté pour « récupérer » les services ou copier une archive sur les
 sources en supposant que cela réalise l'adoption.
 
+## Migration PostgreSQL héritée (une seule fois)
+
+Une installation qui possède encore `.local/db.json` (base PostgreSQL du
+conteneur `ft-next-db`) est migrée automatiquement vers `.local/ft-next.db`
+au démarrage : `npm start` lance `scripts/runtime-services.mjs`, qui exécute
+`scripts/migrate-postgres.mjs`.
+
+- Podman peut être requis **une fois** pour démarrer l'ancien conteneur et
+  lire son historique. En cas d'échec (Podman absent, conteneur introuvable,
+  PostgreSQL non prêt), le démarrage s'arrête avec une erreur explicite :
+  **aucune donnée n'est jamais écrasée en silence.** Relancer ensuite la
+  migration (`node scripts/migrate-postgres.mjs`) ou, en connaissance de
+  cause, définir `FT_NEXT_SKIP_PG_MIGRATION=1` pour démarrer avec une base
+  SQLite vide — l'historique hérité est alors ignoré, pas supprimé.
+- Après succès : un marqueur `migrated-from-postgres.json` est écrit et le
+  secret `db.json` est renommé `db.json.migrated`. La base vivante devient
+  SQLite ; le conteneur `ft-next-db` et le volume `ft-next-postgres` ne
+  reçoivent plus d'écritures et ne sont **jamais supprimés** : ils restent
+  l'historique d'avant migration.
+- Conséquence pour les sauvegardes : après la migration, **une copie de
+  `.local/` protège la progression** (fichier `ft-next.db`) ; le volume
+  hérité n'est plus écrit et ne sert plus de source de vérité.
+
 ## Lancement et arrêt
 
 Portable et installé utilisent le même bootstrap et superviseur de protocole 1.
-Le superviseur vérifie le moteur Podman autorisé, prépare les services et lance
-le serveur Express. Lancé par `launch.sh` / `launch.cmd`, il démarre en
-arrière-plan (détaché), ouvre l'application dans le navigateur et rend la main.
-Si l'ouverture échoue, utiliser l'URL affichée.
+Le superviseur lance `scripts/runtime-services.mjs` (préparation SQLite, ou
+migration héritée décrite plus haut), puis le serveur (`dist/server/index.js`
+dans une release). Une racine fraîche n'invoque jamais Podman au démarrage ;
+l'image du runner est préparée à la première compilation. Lancé par
+`launch.sh` / `launch.cmd`, il démarre en arrière-plan (détaché), ouvre
+l'application dans le navigateur et rend la main. Si l'ouverture échoue,
+utiliser l'URL affichée.
 
 - Écoute : `127.0.0.1` uniquement.
 - Port : `FT_NEXT_PORT`, puis `NEXT_PORT`, puis `4318`.
@@ -131,13 +161,15 @@ Si l'ouverture échoue, utiliser l'URL affichée.
   `runtime/bin/node scripts/supervisor.mjs --stop` depuis la racine
   (`runtime\node.exe scripts\supervisor.mjs --stop` sous Windows). Le raccourci
   Linux « Quitter Ft_Next » exécute cette même commande.
-- Quitter arrête le conteneur `ft-next-db` (`podman stop`, sans suppression),
-  seulement s'il porte l'étiquette `app.ft_next` de cette racine ; les données,
-  le volume `ft-next-postgres` et les identifiants sont conservés.
-  Une passation de mise à jour ou un retour arrière ne l'arrête pas.
+- Quitter n'arrête l'ancien conteneur PostgreSQL `ft-next-db` (`podman stop`,
+  sans suppression) que s'il existe encore et porte l'étiquette `app.ft_next`
+  de cette racine ; sur une racine SQLite fraîche, l'arrêt n'appelle aucune
+  commande Podman. Une passation de mise à jour ou un retour arrière ne
+  l'arrête pas.
 - Fermer seulement un onglet navigateur n'arrête pas le serveur.
 - Ancien mode au premier plan : `FT_NEXT_FOREGROUND=1 ./launch.sh` (Ctrl+C
-  arrête alors le superviseur et `ft-next-db`, comme tout signal d'arrêt).
+  arrête alors le superviseur et, le cas échéant, l'ancien conteneur hérité,
+  comme tout signal d'arrêt).
 - `FT_NEXT_NOTIFY=1` force, `FT_NEXT_NOTIFY=0` supprime la notification
   desktop (ou la boîte de dialogue Windows) des erreurs de démarrage.
 - Journaux : `.local/logs/supervisor.log` (superviseur détaché, rotation vers
@@ -157,14 +189,17 @@ Si l'ouverture échoue, utiliser l'URL affichée.
   anciens raccourcis (`~/.local/share/applications/com.ft_next.training.desktop`
   et sa copie Bureau ; `Ft_Next.lnk` Windows). Ne supprimer l'ancien volume
   qu'après l'export : il contient la progression. Voir `docs/RELEASES.md`.
-- PostgreSQL et ses données persistantes ne sont pas supprimés à l'arrêt.
+- Les données ne sont pas supprimées à l'arrêt : base `.local/` et, s'il
+  existe encore, volume PostgreSQL hérité.
 
-La vérification Linux exige un moteur local/rootless, sans connexion distante.
-Sous Windows, seule une connexion vérifiée vers une machine Podman locale est
-acceptée ; un serveur distant arbitraire n'est pas un substitut. Une ambiguïté
-ou un échec de vérification bloque le démarrage. Voir le code/diagnostic final
-du lanceur pour les paramètres de sélection pris en charge ; ne pas modifier
-les connexions globales à l'aveugle.
+- La validation Podman (nécessaire seulement pour le runner et la migration
+  héritée) exige sous Linux un moteur local/rootless, sans connexion distante.
+  Sous Windows, seule une connexion vérifiée vers une machine Podman locale est
+  acceptée ; un serveur distant arbitraire n'est pas un substitut. Une ambiguïté
+  ou un échec de vérification refuse la compilation (503) sans bloquer le reste
+  de l'application. Voir le code/diagnostic final du lanceur pour les paramètres
+  de sélection pris en charge ; ne pas modifier les connexions globales à
+  l'aveugle.
 
 Au premier lancement, saisir un blaze crée un profil local sans mot de passe.
 Les profils ne sont pas des comptes en ligne.
@@ -173,12 +208,15 @@ Les profils ne sont pas des comptes en ligne.
 
 - `.local/installation.json` : marqueur de schéma `1`, `mode: portable|installed`,
   `platform: linux-x64|win32-x64`, `updaterProtocol: 1`.
-- `.local/db.json` et le reste de `.local/` : configuration, secrets, état
-  opérationnel et journaux. Ne pas publier ce dossier.
-- **Données PostgreSQL réelles : volume Podman `ft-next-postgres`.**
-  Sauvegarder `.local/` seul ne sauvegarde pas la base.
-- Conteneur PostgreSQL : `ft-next-db` ; les identifiants persistants et
-  l'étiquette propriétaire liée au chemin racine sont à conserver.
+- **Base vivante : `.local/ft-next.db`** (SQLite, avec ses `-wal`/`-shm`).
+  Une copie de `.local/` protège désormais la progression ; ne pas publier ce
+  dossier.
+- `.local/db.json.migrated` : secret renommé après la migration héritée ; le
+  reste de `.local/` contient configuration, état opérationnel et journaux.
+- Volume Podman `ft-next-postgres` et conteneur `ft-next-db` : **historique
+  PostgreSQL d'avant migration**, plus écrits — à préserver, jamais à
+  supprimer ; leur étiquette propriétaire liée au chemin racine reste à
+  conserver.
 - Menu Linux : `com.ft_next.training.desktop`.
 
 Ne pas déplacer/renommer la racine après le premier lancement, y compris entre
@@ -198,6 +236,7 @@ code et les cas nécessitant une intervention sont détaillés dans
 [Releases et mises à jour](RELEASES.md). Ne pas relancer l'installateur neuf
 pour mettre à jour une cible existante.
 
-L'export JSON de progression est disponible dans **Compte et réglages**.
-Il ne remplace pas une sauvegarde complète de PostgreSQL. Le rollback de
-l'updater ne sauvegarde pas la base et n'annule pas une migration destructive.
+L'export JSON de progression reste disponible dans **Compte et réglages**
+(un fichier par blaze, format 1). Une copie du dossier `.local/` — la base
+SQLite `ft-next.db` s'y trouve — est la sauvegarde des données. Le rollback
+de l'updater concerne le code uniquement : il ne touche pas `.local/`.

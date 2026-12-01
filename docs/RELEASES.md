@@ -12,10 +12,12 @@ d'autorisation explicite.
 La distribution cible Linux x64, Windows 10/11 x64 et macOS Apple Silicon
 (arm64, macOS 12+), avec **Node.js 22.23.5**
 embarqué et application locale React/Express préconstruite. Podman reste un
-prérequis préparé séparément : Linux local/rootless ; Windows machine Podman
-locale avec WSL2. Aucun nouveau parcours n'installe silencieusement des paquets
-système ou une VM ; aucun npm/build n'est requis sur le poste utilisateur.
-Voir [Installation](INSTALLATION.md).
+prérequis préparé séparément (Linux local/rootless ; Windows machine Podman
+locale avec WSL2) mais n'est requis que pour le **runner** (compilation) et
+la **migration d'une installation PostgreSQL héritée** : une installation
+fraîche démarre et fonctionne sans lui. Aucun nouveau parcours n'installe
+silencieusement des paquets système ou une VM ; aucun npm/build n'est requis
+sur le poste utilisateur. Voir [Installation](INSTALLATION.md).
 
 ## Assets et protocole de release
 
@@ -72,7 +74,8 @@ Les brouillons et préreleases ne sont pas des offres de mise à jour.
 Les résultats sont mis en cache en mémoire pour 24 h par processus ; une panne,
 un rate limit ou l'absence de métadonnées utilisables n'empêche pas le travail
 local. `FT_NEXT_UPDATE_CHECK=0` désactive le réseau de mise à jour. Ce réglage
-ne rend pas hors ligne un premier téléchargement d'images Podman.
+n'empêche pas la préparation paresseuse de l'image du runner à la première
+compilation.
 
 Le comportement implémenté, à valider de bout en bout, est :
 
@@ -128,10 +131,15 @@ La mise à jour automatique échoue fermée si :
   verrou détenu ou récupération précédente non résolue ;
 - activité incompatible, flush impossible ou coordination des onglets échouée.
 
-L'empreinte des services couvre les fichiers d'identité, préparation Podman,
-runner et initialisation DB prévus dans `SERVICE_FILES` du noyau de mise à jour.
-Une release modifiant ces éléments ne doit pas être forcée via l'auto-update :
-elle nécessite une migration contrôlée. Il n'existe pas de rollback général des
+L'empreinte des services couvre les fichiers prévus dans `SERVICE_FILES` du
+noyau de mise à jour (`scripts/services.ts`, `scripts/path-identity.ts`,
+`scripts/Containerfile.runner`, `scripts/seccomp-runner.json`,
+`src/server/db.ts`). Ces fichiers restent réels mais **inutilisés à
+l'exécution** du serveur compilé (`tsx` et `pg` idem) : les anciens
+updaters exigent leur présence. Une release modifiant ces éléments ne doit
+pas être forcée via l'auto-update : elle nécessite une migration contrôlée.
+`fingerprintScheme:2` (empreinte déclarée par la release) est implémenté
+dans le code mais **non publié**. Il n'existe pas de rollback général des
 services, du schéma SQL ou d'une migration destructive.
 
 ### Release suivant 0.1.1 : renommage des identifiants persistants
@@ -151,9 +159,10 @@ suit pas toute seule. Procédure :
 2. Arrêter puis supprimer l'ancien conteneur `next-friends-db` (`podman stop
    next-friends-db && podman rm next-friends-db`) : il occupe
    `127.0.0.1:54330` et la création de `ft-next-db` échouerait.
-3. Supprimer l'ancienne racine d'installation, l'ancienne image Podman et, une
-   fois la progression exportée, l'ancien volume : sa suppression détruit
-   définitivement les données qu'il contient.
+3. Supprimer l'ancienne racine d'installation et l'ancienne image Podman ;
+   conserver l'ancien volume : il contient la progression d'avant export et
+   ne doit pas être supprimé tant que l'import dans la nouvelle installation
+   n'a pas été vérifié.
 4. Supprimer les anciens raccourcis : Linux
    `~/.local/share/applications/com.ft_next.training.desktop` et la copie du
    Bureau (qui pointent vers `next-friends`) ; Windows `Ft_Next.lnk` (qui
@@ -180,9 +189,12 @@ comportement jusqu'à sa recréation.
 ## Persistance, récupération et limites opérationnelles
 
 L'updater garde la **même racine**. `.local/` est exclu du payload remplaçable
-et préservé ; le volume PostgreSQL réel `ft-next-postgres`, le conteneur
-`ft-next-db`, leurs identifiants et l'étiquette propriétaire liée au chemin
-racine ne doivent pas être renommés ou supprimés.
+et préservé : la base vivante `ft-next.db` (SQLite) s'y trouve, donc une copie
+de `.local/` sauvegarde la progression. Le volume `ft-next-postgres` et le
+conteneur `ft-next-db` d'une installation migrée ne reçoivent plus
+d'écritures ; ils restent l'historique d'avant migration et ne doivent pas
+être renommés ou supprimés. L'étiquette propriétaire liée au chemin racine
+reste à conserver.
 
 Les jobs utilisent `.local/updates/<jobId>/` pour archive, staging, journal
 `job.json`, `backup/` du code et copie du helper. `active.json` /
@@ -201,11 +213,11 @@ absolue face à une panne disque, droits modifiés, antivirus bloquant un
 renommage, journal corrompu ou processus impossible à arrêter.
 La validation finale doit exercer ces cas, particulièrement sous Windows.
 
-**Le backup/rollback concerne le code uniquement.** Il ne sauvegarde pas la
-base et ne restaure pas les données après une migration SQL destructive.
-Avant une opération risquée, exporter la progression et prévoir une sauvegarde
-PostgreSQL adaptée, plus les secrets/configurations `.local/`. Une copie de
-`.local/` seule ne contient pas les données du volume PostgreSQL.
+**Le backup/rollback concerne le code uniquement.** Il ne touche pas `.local/`.
+Avant une opération risquée, exporter la progression et copier le dossier
+`.local/` : la base SQLite `ft-next.db` s'y trouve, donc une copie de
+`.local/` contient les données. Le volume PostgreSQL hérité n'est plus
+écrit ; il reste l'historique d'avant migration et se conserve.
 
 En cas d'état inconnu ou de redémarrage non confirmé :
 
@@ -248,9 +260,10 @@ Sur le poste Linux de développement préparé avec Podman/Chromium :
 
 ```sh
 npm ci
-npx tsx scripts/services.ts
+npm run services
 npm run build
-npm test
+npm run test:unit
+npm run test:services
 npm run test:e2e
 ```
 
@@ -389,7 +402,8 @@ identique ; une release déjà publiée ou une draft différente n'est pas écra
 
 ## Validation finale à consigner
 
-- Linux : build, suite complète de tests et E2E avec PostgreSQL/Podman/Chromium.
+- Linux : build, `npm run test:unit`, `npm run test:services` (Podman requis)
+  et E2E avec Chromium ; les scénarios de compilation exigent Podman.
 - Windows natif : build, sélection explicite de tests purs, archive avec
   dépendances Windows, runtime embarqué, setup utilisateur et smoke hors ligne.
   **Cela ne valide pas une VM Podman/WSL2 ni le runner C de bout en bout.**

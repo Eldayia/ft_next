@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { resolveTar } from './portable-archive.mjs';
 import { assertPackagingTarget, emitReleaseArtifacts, hashFile, makeReleaseManifest, prepareReleaseStage, stageApplication } from './portable-package-core.mjs';
 
 const exec = promisify(execFile);
@@ -21,6 +22,8 @@ const official = 'https://nodejs.org/dist';
 // Pin a maintained LTS release; never inherit the packager machine's Node.
 const release = 'v22.23.5';
 makeReleaseManifest(version, release, '0'.repeat(64), platform);
+// Resolved through PATH before any network access, scratch directory or output.
+const tar = await resolveTar();
 const download = async (url, file) => {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`Téléchargement impossible (${response.status}): ${url}`);
@@ -29,8 +32,10 @@ const download = async (url, file) => {
 const work = await mkdtemp(path.join(os.tmpdir(), 'ft-next-package-'));
 const stage = path.join(work, 'Ft_Next');
 try {
-  // Packaging always rebuilds the UI; never silently ship a stale or absent dist/.
+  // Packaging always rebuilds the UI and the server bundle; never silently ship a
+  // stale or absent dist/ (Vite empties it, so the server bundle comes last).
   await exec('npm', ['run', 'build'], { cwd: repo });
+  await exec(process.execPath, [path.join(repo, 'scripts', 'build-server.mjs')], { cwd: repo });
   const nodeDir = `node-${release}-${platform}`;
   const tarball = `${nodeDir}.tar.xz`;
   await download(`${official}/${release}/SHASUMS256.txt`, path.join(work, 'SHASUMS256.txt'));
@@ -42,7 +47,7 @@ try {
   await mkdir(stage, { recursive: true });
   await mkdir(path.join(stage, 'runtime'), { recursive: true });
   // Do not extract npm, its links, or any other files from the official runtime.
-  await exec('tar', ['-xJf', path.join(work, tarball), '-C', path.join(stage, 'runtime'), '--strip-components=1',
+  await exec(tar, ['-xJf', path.join(work, tarball), '-C', path.join(stage, 'runtime'), '--strip-components=1',
     `${nodeDir}/bin/node`, `${nodeDir}/LICENSE`]);
   await chmod(path.join(stage, 'runtime', 'bin', 'node'), 0o755);
   await stageApplication(repo, stage);
@@ -53,6 +58,10 @@ try {
   const node = path.join(stage, 'runtime', 'bin', 'node');
   const { stdout } = await exec(node, ['--version'], { cwd: stage });
   if (stdout.trim() !== release) throw new Error('Version du runtime embarqué incohérente.');
+  // The compiled server must parse under the embedded runtime, without any loader.
+  await exec(node, ['--check', path.join(stage, 'dist', 'server', 'index.js')], {
+    cwd: stage, env: { ...process.env, PATH: '', NODE_PATH: '', NODE_OPTIONS: '' },
+  });
   const smoke = path.join(work, 'runtime-smoke.ts');
   await writeFile(smoke, 'enum Value { answer = 42 }; if (Value.answer !== 42) throw new Error("tsx smoke");\n');
   await exec(node, ['--import', pathToFileURL(path.join(stage, 'node_modules', 'tsx', 'dist', 'loader.mjs')).href, smoke], {
@@ -60,7 +69,7 @@ try {
   });
   const metadata = await emitReleaseArtifacts({
     stage, work, out, version, platform, nodeVersion: release, serviceFingerprint, portableFilename: archive,
-    buildPortable: destination => exec('tar', ['-czf', destination, '-C', work, 'Ft_Next']),
+    buildPortable: destination => exec(tar, ['-czf', destination, '-C', work, 'Ft_Next']),
   });
   console.log(`Archive créée : ${path.join(out, archive)}\nSHA256 ${metadata.portable.sha256}\nBundle : ${metadata.artifact.filename}`);
 } finally {

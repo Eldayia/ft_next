@@ -40,9 +40,9 @@ test('le staging Windows copie seulement les entrées applicatives et les docs a
   const source = path.join(temp, 'checkout avec espaces');
   const stage = path.join(temp, 'sortie', 'Ft_Next');
   const included = [
-    'src/server/index.ts', 'content/exercises.ts', 'public/icon.svg', 'dist/index.html',
+    'src/server/index.ts', 'content/exercises.ts', 'public/icon.svg', 'dist/index.html', 'dist/server/index.js',
     'scripts/services.ts', 'scripts/path-identity.ts', 'scripts/Containerfile.runner',
-    'scripts/seccomp-runner.json',
+    'scripts/seccomp-runner.json', 'scripts/runtime-services.mjs', 'scripts/migrate-postgres.mjs', 'scripts/sqlite-schema.mjs',
     'package.json', 'package-lock.json', 'vite.config.ts', 'index.html',
     'launch.sh', 'launch-desktop.sh', 'launch.cmd', 'launch-desktop.cmd', 'README.md', 'PROJECT_STATUS.md', 'docs/INSTALLATION.md',
     'docs/PORTABLE-LINUX.md', 'docs/PORTABLE-WINDOWS.md', 'docs/RUNNER_SECURITY.md', 'docs/RELEASES.md',
@@ -50,7 +50,7 @@ test('le staging Windows copie seulement les entrées applicatives et les docs a
   const excluded = [
     '.local/db.json', '.env', '.git/config', 'tests/private.test.ts',
     'node_modules/dev-only/index.js', 'docs/private-notes.md', 'docs/.env',
-    'scripts/package-windows.mjs', 'scripts/package-linux.mjs', 'release/old.zip',
+    'scripts/package-windows.mjs', 'scripts/package-linux.mjs', 'scripts/build-server.mjs', 'release/old.zip',
     'runtime/node.exe',
   ];
   for (const relative of [...included, ...excluded]) {
@@ -99,6 +99,10 @@ test('le packager épingle le ZIP officiel, appelle npm sans shell et passe les 
   assert.match(script, /CreateFromDirectory\(\$Source, \$Archive,/);
   assert.match(script, /await prepareReleaseStage\(\{\s+stage, version, platform, nodeVersion: release, nodeArchiveSha256: expected/);
   assert.match(script, /await emitReleaseArtifacts\(/);
+  // Vite empties dist/: the server bundle is compiled right after the UI build and
+  // parsed by the embedded runtime, without any loader.
+  assert.match(script, /await exec\(process\.execPath, \[path\.join\(repo, 'scripts', 'build-server\.mjs'\)\], \{ cwd: repo, shell: false \}\);\s+await download\(/);
+  assert.match(script, /await exec\(node, \['--check', path\.join\(stage, 'dist', 'server', 'index\.js'\)\], \{\s+cwd: stage, shell: false, env:/);
   assert.match(script, /finally \{\s+await rm\(work, \{ recursive: true, force: true \}\)/);
   assert.doesNotMatch(script, /shell: true|exec\('npm(?:\.cmd)?'|copyFile\(process\.execPath/);
 });

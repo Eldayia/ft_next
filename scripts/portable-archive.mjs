@@ -1,5 +1,6 @@
 import {execFile} from 'node:child_process';
-import {lstat, rm, writeFile} from 'node:fs/promises';
+import {constants} from 'node:fs';
+import {access, lstat, rm, stat, writeFile} from 'node:fs/promises';
 import {promisify} from 'node:util';
 import path from 'node:path';
 
@@ -9,17 +10,39 @@ function check(condition, message) {
 }
 const powershell = () => path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 
-export async function extractPortable({archive, destination, platform}) {
+// Resolve tar through PATH without a shell: only absolute PATH entries are
+// honoured and the candidate must be a regular executable file. Absolute
+// /usr/bin/tar does not exist on every Linux distribution (NixOS, home prefixes).
+export async function resolveTar({env = process.env, platform = process.platform} = {}) {
+  const name = platform === 'win32' ? 'tar.exe' : 'tar';
+  for (const directory of (env.PATH ?? '').split(path.delimiter)) {
+    if (!path.isAbsolute(directory)) continue;
+    const candidate = path.join(directory, name);
+    try {
+      if (!(await stat(candidate)).isFile()) continue;
+      await access(candidate, constants.X_OK);
+      return candidate;
+    } catch (error) {
+      if (['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].includes(error.code)) continue;
+      throw error;
+    }
+  }
+  throw new Error('tar introuvable dans PATH (exécutable régulier requis).');
+}
+
+export async function extractPortable({archive, destination, platform, tar}) {
   check(platform === `${process.platform}-${process.arch}`, 'Native payload smoke required');
   const source = path.resolve(archive);
   if (platform !== 'win32-x64') {
-    const listing = (await exec('/usr/bin/tar', ['-tzf', source], {maxBuffer: 16 * 1024 ** 2})).stdout;
+    const executable = tar ?? await resolveTar();
+    check(typeof executable === 'string' && path.isAbsolute(executable), 'Absolute tar executable required');
+    const listing = (await exec(executable, ['-tzf', source], {maxBuffer: 16 * 1024 ** 2})).stdout;
     const entries = listing.trimEnd().split('\n');
     check(entries.length > 1 && entries.every(name => {
       const parts = name.replace(/\/$/, '').split('/');
       return parts[0] === 'Ft_Next' && parts.every(part => part && part !== '.' && part !== '..' && !/[\\\x00-\x1f]/.test(part));
     }), 'Unsafe portable archive paths');
-    await exec('/usr/bin/tar', ['-xzf', source, '-C', destination]);
+    await exec(executable, ['-xzf', source, '-C', destination]);
   } else {
     const script = path.join(destination, 'expand-portable.ps1');
     await writeFile(script, [

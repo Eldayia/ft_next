@@ -12,6 +12,11 @@ const browserCandidates=[
     `${process.env.ProgramFiles}\\Microsoft\\Edge\\Application\\msedge.exe`,
     `${process.env.ProgramFiles}\\Google\\Chrome\\Application\\chrome.exe`,
   ]:[]),
+  ...(process.platform==='darwin'?[
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Chromium.app/Contents/MacOS/Chromium',
+    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+  ]:[]),
   chromium.executablePath(),
 ].filter((candidate):candidate is string=>Boolean(candidate));
 
@@ -20,6 +25,7 @@ export function launchBrowser(){
   if(!executablePath){
     throw new Error(
       'Aucun navigateur Chromium trouvé. Sur Arch : sudo pacman -S chromium. Sur Windows : installe Edge ou Chrome. '+
+      'Sur macOS : installe Chrome, Chromium ou Edge dans /Applications. '+
       'Tu peux aussi définir NEXT_E2E_BROWSER vers un exécutable compatible.',
     );
   }
@@ -31,6 +37,7 @@ export function launchPersistentBrowser(userDataDir:string):Promise<BrowserConte
   if(!executablePath){
     throw new Error(
       'Aucun navigateur Chromium trouvé. Sur Arch : sudo pacman -S chromium. Sur Windows : installe Edge ou Chrome. '+
+      'Sur macOS : installe Chrome, Chromium ou Edge dans /Applications. '+
       'Tu peux aussi définir NEXT_E2E_BROWSER vers un exécutable compatible.',
     );
   }

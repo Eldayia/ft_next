@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp, mkdir, writeFile, readFile, rm, symlink, lstat} from 'node:fs/promises';
+import {mkdtemp, mkdir, writeFile, readFile, rm, symlink, lstat, realpath} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {gzipSync} from 'node:zlib';
@@ -8,10 +8,13 @@ import {createHash} from 'node:crypto';
 import {BUNDLE_MAGIC, BUNDLE_LIMITS, createUpdateBundle, extractUpdateBundle, validateBundlePath, requiredApplicationFiles} from '../scripts/update-bundle.mjs';
 import {productionFixtureFiles, rewriteUpdateBundle, writeProductionFixture} from './update-fixture';
 
+// Resolve the real scratch root: macOS exposes its per-user tmpdir under the
+// /var -> /private/var link, and assertDirectoryTree refuses any linked
+// ancestor of the bundle source or the extraction staging parent.
 const temporary = async () => {
-  const parent = process.platform === 'linux' ? '/tmp/opencode' : tmpdir();
+  const parent = tmpdir();
   await mkdir(parent, {recursive: true});
-  return mkdtemp(path.join(parent, 'ft-next-bundle-'));
+  return mkdtemp(path.join(await realpath(parent), 'ft-next-bundle-'));
 };
 const digest = (content: string | Buffer) => createHash('sha256').update(content).digest('hex');
 async function file(root: string, name: string, content: string) {

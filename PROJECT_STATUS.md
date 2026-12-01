@@ -3,7 +3,8 @@
 ## Fonctionnel
 
 - Connexion locale par blaze, sans mot de passe.
-- PostgreSQL local persistant via Podman.
+- Stockage local SQLite persistant (`.local/ft-next.db`, `node:sqlite`, WAL, écritures sérialisées) : ni PostgreSQL ni Podman pour l'usage courant.
+- Migration unique PostgreSQL→SQLite d'une racine héritée (`.local/db.json`) au démarrage, volume legacy préservé, `db.json` renommé `db.json.migrated` après succès.
 - Graphe de compétences et recommandations explicables.
 - Atelier C avec brouillon persistant, compilation et tests isolés.
 - Runner : succès, mauvaise sortie, compilation, timeout et fonctions interdites.
@@ -26,6 +27,18 @@ Le code du chantier comporte désormais :
 - Packaging natif Linux x64 / Windows x64, runtime embarqué Node.js 22.23.5,
   application React/Express et dépendances de production ; pas de npm/build
   sur le poste utilisateur.
+- Serveur compilé `dist/server/index.js` (esbuild, cible node22, paquets npm
+  externes), exécuté directement par `npm start` et par les releases ;
+  `tsx`/`pg` restent des dépendances réelles mais inutilisées à l'exécution
+  (payload de compatibilité exigé par l'empreinte legacy des anciens updaters).
+- Stockage SQLite embarqué (`node:sqlite`) en `.local/ft-next.db` ; l'image du
+  runner est préparée paresseusement à la première compilation et un runner
+  indisponible répond 503 sans enregistrer de Run ni d'Evidence.
+- Migration unique PostgreSQL→SQLite d'une racine héritée (`.local/db.json`)
+  via `scripts/migrate-postgres.mjs` : conteneur `ft-next-db` et volume
+  `ft-next-postgres` préservés (jamais supprimés), `db.json` renommé
+  `db.json.migrated` après succès ; `FT_NEXT_SKIP_PG_MIGRATION=1` est un
+  contournement explicite vers une base vide.
 - Archives portables avec `launch.sh` / `launch.cmd`, installation utilisateur
   neuve hors ligne et raccourcis ; payload Linux auto-extractible, setup Windows
   Inno Setup **non signé** (aucun certificat fourni).
@@ -36,7 +49,12 @@ Le code du chantier comporte désormais :
   refus pendant activité incompatible, redémarrage et reconnexion de l'interface.
 - Bundles de mise à jour bornés `ftnext-gzip-v1`, manifeste et SHA-256,
   helper hors payload, journal, sauvegarde du code et récupération/rollback.
-  Ce mécanisme n'est ni une signature des releases ni une sauvegarde PostgreSQL.
+  Ce mécanisme n'est ni une signature des releases ni une sauvegarde de
+  `.local/`. L'empreinte legacy des services (fichiers `SERVICE_FILES`,
+  dont `scripts/services.ts`, `scripts/seccomp-runner.json` et
+  `src/server/db.ts`) reste calculée sur des fichiers réels mais inutilisés
+  à l'exécution ; `fingerprintScheme:2` (empreinte déclarée par la release)
+  est une préparation implémentée, non publiée.
 - Workflows prévus pour tests complets/E2E sous Linux, build/tests purs et
   packaging/smoke natifs sous Windows et macOS Apple Silicon (`macos-15`) ;
   assemblage des trois plateformes (manifeste macOS séparé) avant
@@ -51,11 +69,15 @@ L'exécution de nouveaux tests présents dans le dépôt doit être vérifiée d
 les commandes/sélections CI finales, pas déduite de leur seule présence.
 
 Podman reste à préparer séparément (Linux local/rootless ; Windows VM locale
-WSL2). Les installateurs refusent les cibles existantes/actives/Git et n'adoptent
-pas les anciennes installations source. Leur migration contrôlée **au même
-chemin**, avec sauvegardes, reste hors couverture. `.local/`, le volume
-`ft-next-postgres`, le conteneur `ft-next-db` et l'étiquette propriétaire
-liée à la racine doivent être conservés.
+WSL2) mais n'est requis que pour le runner et la migration héritée : une
+installation fraîche démarre et fonctionne sans lui, et l'arrêt d'une racine
+SQLite fraîche n'appelle aucune commande Podman. Les installateurs refusent
+les cibles existantes/actives/Git et n'adoptent pas les anciennes installations
+source. Leur migration contrôlée **au même chemin**, avec sauvegardes, reste
+hors couverture. `.local/` contient désormais la base vivante `ft-next.db` :
+à conserver et sauvegarder. Le volume `ft-next-postgres` et le conteneur
+`ft-next-db` d'une installation migrée ne reçoivent plus d'écritures : ils
+restent l'historique d'avant migration, à préserver, jamais à supprimer.
 
 Aucune nouvelle release, création de tag ou opération de push n'a été effectuée
 dans ce chantier ; ces opérations demandent une autorisation explicite.
@@ -76,9 +98,10 @@ Leçons (21) : fondamentaux, nombres/putnbr, pointeurs, strings, argc/argv, pars
 Commandes de vérification du projet (cette liste n'est pas un compte rendu
 d'exécution du chantier de release) :
 
-- `npm test` : tests unitaires du moteur, runner, sessions et auth.
-- `npm run test:e2e` : boucle principale, leçons, préparation C (axe → exercice → fiche), simulation, bilan/révision et persistance du profil.
-- `npm run build` : TypeScript + bundle Vite.
+- `npm run test:unit` : suite portable sans Podman, PostgreSQL ni vrai `.local/`.
+- `npm run test:services` : tests du runner réel (Podman requis).
+- `npm run test:e2e` : boucle principale, leçons, préparation C (axe → exercice → fiche), simulation, bilan/révision et persistance du profil (Chromium ; scénarios de compilation : Podman).
+- `npm run build` : TypeScript + bundle Vite + serveur compilé `dist/server/index.js`.
 - Fichier de menu installé : `~/.local/share/applications/com.ft_next.training.desktop`.
 
 ## Partiel / prochaines étapes
@@ -92,4 +115,6 @@ d'exécution du chantier de release) :
 
 ## Architecture retenue
 
-Monolithe TypeScript local + PostgreSQL, avec Code Runner Podman séparé. Les écrans consomment tous le même état métier persistant.
+Monolithe TypeScript local + SQLite (`.local/ft-next.db` via `node:sqlite`),
+avec Code Runner Podman séparé, initialisé à la demande à la première
+compilation. Les écrans consomment tous le même état métier persistant.

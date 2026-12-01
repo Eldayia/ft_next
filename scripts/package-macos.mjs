@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { resolveTar } from './portable-archive.mjs';
 import { assertPackagingTarget, emitReleaseArtifacts, hashFile, makeReleaseManifest, prepareReleaseStage, stageApplication } from './portable-package-core.mjs';
 
 const exec = promisify(execFile);
@@ -23,6 +24,9 @@ const official = 'https://nodejs.org/dist';
 // Official macOS binaries are signed and notarized by the Node.js project.
 const release = 'v22.23.5';
 makeReleaseManifest(version, release, '0'.repeat(64), platform);
+// Resolved through PATH (never a hard-coded absolute tar path) before any network
+// access, scratch directory or output; bsdtar keeps --no-mac-metadata below.
+const tar = await resolveTar();
 const download = async (url, file) => {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`Téléchargement impossible (${response.status}): ${url}`);
@@ -35,8 +39,10 @@ const tarEnv = { ...process.env, COPYFILE_DISABLE: '1' };
 const work = await mkdtemp(path.join(await realpath(os.tmpdir()), 'ft-next-package-macos-'));
 const stage = path.join(work, 'Ft_Next');
 try {
-  // Packaging always rebuilds the UI; never silently ship a stale or absent dist/.
+  // Packaging always rebuilds the UI and the server bundle; never silently ship a
+  // stale or absent dist/ (Vite empties it, so the server bundle comes last).
   await exec('npm', ['run', 'build'], { cwd: repo });
+  await exec(process.execPath, [path.join(repo, 'scripts', 'build-server.mjs')], { cwd: repo });
   const nodeDir = `node-${release}-${platform}`;
   const tarball = `${nodeDir}.tar.gz`;
   await download(`${official}/${release}/SHASUMS256.txt`, path.join(work, 'SHASUMS256.txt'));
@@ -47,7 +53,7 @@ try {
     throw new Error('SHA256 du runtime Node invalide (SHASUMS256.txt officiel).');
   await mkdir(path.join(stage, 'runtime'), { recursive: true });
   // Do not extract npm, its links, or any other files from the official runtime.
-  await exec('/usr/bin/tar', ['-xzf', path.join(work, tarball), '-C', path.join(stage, 'runtime'), '--strip-components=1',
+  await exec(tar, ['-xzf', path.join(work, tarball), '-C', path.join(stage, 'runtime'), '--strip-components=1',
     `${nodeDir}/bin/node`, `${nodeDir}/LICENSE`], { env: tarEnv });
   await chmod(path.join(stage, 'runtime', 'bin', 'node'), 0o755);
   await stageApplication(repo, stage);
@@ -58,6 +64,10 @@ try {
   const node = path.join(stage, 'runtime', 'bin', 'node');
   const { stdout } = await exec(node, ['--version'], { cwd: stage });
   if (stdout.trim() !== release) throw new Error('Version du runtime embarqué incohérente.');
+  // The compiled server must parse under the embedded runtime, without any loader.
+  await exec(node, ['--check', path.join(stage, 'dist', 'server', 'index.js')], {
+    cwd: stage, env: { ...process.env, PATH: '', NODE_PATH: '', NODE_OPTIONS: '' },
+  });
   // tsx spawns the native esbuild binary installed for this host (darwin-arm64).
   const smoke = path.join(work, 'runtime-smoke.ts');
   await writeFile(smoke, 'enum Value { answer = 42 }; if (Value.answer !== 42) throw new Error("tsx smoke");\n');
@@ -66,7 +76,7 @@ try {
   });
   const metadata = await emitReleaseArtifacts({
     stage, work, out, version, platform, nodeVersion: release, serviceFingerprint, portableFilename: archive,
-    buildPortable: destination => exec('/usr/bin/tar', ['--no-mac-metadata', '-czf', destination, '-C', work, 'Ft_Next'], { env: tarEnv }),
+    buildPortable: destination => exec(tar, ['--no-mac-metadata', '-czf', destination, '-C', work, 'Ft_Next'], { env: tarEnv }),
   });
   console.log(`Archive créée : ${path.join(out, archive)}\nSHA256 ${metadata.portable.sha256}\nBundle : ${metadata.artifact.filename}`);
 } finally {

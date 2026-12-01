@@ -71,9 +71,12 @@ async function assertNoApplicationHomeData(home: string) {
 }
 
 async function fixture(t: TestContext, platform = 'linux-x64') {
-  const parent = process.platform === 'linux' ? '/tmp/opencode' : os.tmpdir();
+  // Resolve the real scratch root: macOS exposes its per-user tmpdir under the
+  // /var -> /private/var link, while the installer canonicalizes source and
+  // target by realpath for overlap and identity checks.
+  const parent = os.tmpdir();
   await mkdir(parent, { recursive: true });
-  const temporary = await mkdtemp(path.join(parent, 'ft next install é & '));
+  const temporary = await mkdtemp(path.join(await realpath(parent), 'ft next install é & '));
   t.after(() => rm(temporary, { recursive: true, force: true }));
   const source = path.join(temporary, 'payload source été');
   const target = path.join(temporary, 'installation neuve 漢字');
@@ -365,7 +368,7 @@ test('raccourcis Linux menu/bureau user pointent launch-desktop.sh et ne remplac
 });
 
 test('format .desktop échappe pourcentages, guillemets, dollars, backticks et sauts de ligne', { skip: process.platform === 'win32' }, () => {
-  const entry = linuxDesktopEntry('/tmp/opencode/été "quote" $HOME `tick` %field\\slash\nline');
+  const entry = linuxDesktopEntry(os.tmpdir() + '/été "quote" $HOME `tick` %field\\slash\nline');
   const exec = entry.split('\n').find((line: string) => line.startsWith('Exec='));
   assert.ok(exec);
   assert.ok(exec.includes('%%field'));

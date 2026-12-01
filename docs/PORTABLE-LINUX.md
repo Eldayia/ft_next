@@ -19,10 +19,14 @@ Préparer séparément :
 
 - Linux x64 compatible avec le binaire officiel Node et ses bibliothèques système.
 - **Podman local/rootless opérationnel** pour l'utilisateur, avec subuid/subgid,
-  espaces de noms utilisateur et capacités système appropriées.
+  espaces de noms utilisateur et capacités système appropriées — requis
+  seulement pour **compiler** (runner C) ou pour **migrer une progression
+  PostgreSQL héritée** ; le premier lancement et tout l'usage hors compilation
+  fonctionnent sans lui.
 - Un navigateur ; `xdg-open` sert seulement à l'ouvrir automatiquement.
-- Internet pour le téléchargement initial des images de services si elles
-  ne sont pas déjà présentes.
+- Internet seulement pour les mises à jour et la préparation de l'image du
+  runner à la première compilation si elle est absente ; un premier lancement
+  sans compilation fonctionne hors ligne.
 
 Ni Podman, ni PostgreSQL système ne sont installés par l'archive. Elle n'appelle
 ni `sudo`, apt/dnf/pacman, GTK, Python, npm ni Node système. Docker n'est pas le
@@ -52,8 +56,10 @@ le support informatique plutôt que contourner la politique du poste.
    runtime/bin/node scripts/supervisor.mjs --stop
    ```
 
-   Quitter arrête aussi le conteneur `ft-next-db` (`podman stop`) ; PostgreSQL
-   et ses données persistantes ne sont pas supprimés. `FT_NEXT_FOREGROUND=1
+   À la sortie explicite, l'ancien conteneur PostgreSQL `ft-next-db` n'est
+   arrêté (`podman stop`, sans suppression) que s'il existe encore et
+   appartient à cette installation ; sur une racine SQLite fraîche, aucun
+   appel Podman n'est fait à l'arrêt. `FT_NEXT_FOREGROUND=1
    ./launch.sh` garde l'ancien mode au premier plan (Ctrl+C arrête l'application).
    Journaux : `.local/logs/supervisor.log` et `.local/logs/launcher.log`.
 
@@ -62,12 +68,13 @@ Le serveur écoute seulement sur `127.0.0.1`. Le port est choisi dans l'ordre
 Si l'ouverture du navigateur échoue, utiliser l'URL affichée. Fermer uniquement
 l'onglet n'arrête pas le serveur.
 
-Le lancement supervisé vérifie le moteur Podman effectif et exige
-`Host.ServiceIsRemote=false` ; un moteur distant, une configuration ambiguë ou
-non vérifiable est refusé. Les surcharges de connexion/environnement non
-autorisées sont également refusées, sans forcer silencieusement une autre
-connexion globale. Les vérifications finales de ces diagnostics font partie
-des validations restantes.
+Le démarrage n'exige pas Podman. À la première compilation, le runner valide
+le moteur effectif et exige `Host.ServiceIsRemote=false` ; un moteur distant,
+une configuration ambiguë ou non vérifiable refuse la compilation (503)
+sans bloquer le reste de l'application. Les surcharges de
+connexion/environnement non autorisées sont également refusées, sans forcer
+silencieusement une autre connexion globale. Les vérifications finales de ces
+diagnostics font partie des validations restantes.
 
 Références : [`podman info`](https://docs.podman.io/en/latest/markdown/podman-info.1.html)
 et [`podman(1)`](https://docs.podman.io/en/latest/markdown/podman.1.html).
@@ -92,11 +99,13 @@ Le premier lancement crée `.local/installation.json` (schéma `1`, mode
 écrit le même contrat avec le mode `installed`. Les deux modes utilisent le
 même bootstrap et superviseur.
 
-**Conserver le chemin racine et tout `.local/`.** Les données PostgreSQL se
-trouvent réellement dans le volume `ft-next-postgres`, pas dans une copie
-de `.local/`. Ne pas supprimer ce volume, le conteneur `ft-next-db`, leurs
-identifiants persistants ou leur étiquette propriétaire liée à la racine.
-Protéger `.local/db.json`, qui contient des secrets.
+**Conserver le chemin racine et tout `.local/`.** La base vivante est
+`.local/ft-next.db` (SQLite) : une copie de `.local/` sauvegarde désormais
+la progression. Le volume `ft-next-postgres` et le conteneur `ft-next-db`
+d'une installation migrée sont l'historique d'avant migration, plus écrits :
+à préserver, jamais à supprimer, étiquette propriétaire liée à la racine
+comprise. Protéger les secrets de `.local/` (`db.json.migrated` après
+migration héritée).
 
 La mise à jour intégrée recherche la dernière release stable GitHub, propose
 une version à confirmer puis prépare les fichiers, enregistre les brouillons

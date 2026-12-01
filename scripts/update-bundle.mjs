@@ -16,7 +16,10 @@ export const MANAGED_PATHS = Object.freeze([
   'package.json', 'package-lock.json', 'vite.config.ts', 'index.html', 'release.json',
   'THIRD-PARTY-LICENSES', 'THIRD-PARTY-LICENSES.json', 'NODE-LICENSE',
 ]);
-const REQUIRED_APPLICATION_FILES = Object.freeze([
+// Fingerprint scheme 1 (legacy): the exact list every updater up to the
+// transition release requires. Never remove an entry: old updaters apply this
+// release with their own copy of this list.
+const LEGACY_APPLICATION_FILES = Object.freeze([
   'package.json', 'package-lock.json', 'release.json',
   'src/server/index.ts', 'src/server/db.ts', 'src/server/auth.ts', 'src/server/backup.ts',
   'src/server/routes.ts', 'src/server/runner.ts', 'src/server/store.ts',
@@ -33,9 +36,52 @@ const REQUIRED_APPLICATION_FILES = Object.freeze([
   'node_modules/express/package.json', 'node_modules/pg/package.json',
   'dist/index.html', 'runtime/LICENSE', 'NODE-LICENSE', 'THIRD-PARTY-LICENSES.json',
 ]);
-export function requiredApplicationFiles(platform) {
+// The compiled production runtime: the server bundle and the plain-MJS scripts
+// it imports or the supervisor runs beside it. Shipped since the transition
+// release for both fingerprint schemes.
+export const COMPILED_RUNTIME_FILES = Object.freeze([
+  'dist/server/index.js', 'scripts/runtime-services.mjs', 'scripts/migrate-postgres.mjs', 'scripts/sqlite-schema.mjs',
+]);
+// Fingerprint scheme 2: a release that dropped the legacy sources and loader.
+// Only the updater kernel, the compiled runtime layout and the runner assets
+// stay fixed; its service contract is the release's own explicit `serviceFiles`.
+const COMPILED_APPLICATION_FILES = Object.freeze([
+  'package.json', 'package-lock.json', 'release.json',
+  'dist/index.html', 'scripts/Containerfile.runner', 'scripts/seccomp-runner.json',
+  'scripts/supervisor.mjs', 'scripts/update-core.mjs', 'scripts/update-helper.mjs',
+  'scripts/update-bundle.mjs', 'scripts/podman-target.mjs',
+  'runtime/LICENSE', 'NODE-LICENSE', 'THIRD-PARTY-LICENSES.json',
+  ...COMPILED_RUNTIME_FILES,
+]);
+const SERVICE_FILE_LIMIT = 4 * 1024 * 1024, SERVICE_FILES_LIMIT = 64;
+export function requiredApplicationFiles(platform, fingerprintScheme = 1) {
   assertPlatform(platform);
-  return [...REQUIRED_APPLICATION_FILES, platform === 'win32-x64' ? 'runtime/node.exe' : 'runtime/bin/node'];
+  const files = fingerprintScheme === 1 ? [...LEGACY_APPLICATION_FILES, ...COMPILED_RUNTIME_FILES]
+    : fingerprintScheme === 2 ? COMPILED_APPLICATION_FILES : null;
+  if (!files) throw new Error('INCOMPATIBLE_RELEASE');
+  return [...files, platform === 'win32-x64' ? 'runtime/node.exe' : 'runtime/bin/node'];
+}
+// Releases without a scheme field are legacy (1). Any other value, or a legacy
+// release declaring a serviceFiles list, is not a layout this updater knows.
+export function releaseFingerprintScheme(release) {
+  const scheme = release?.fingerprintScheme === undefined ? 1 : release.fingerprintScheme;
+  if ((scheme !== 1 && scheme !== 2) || (scheme === 1) !== (release?.serviceFiles === undefined))
+    throw new Error('INCOMPATIBLE_RELEASE');
+  return scheme;
+}
+// Scheme 2 service files: a canonical (sorted, unique) list of managed bundle
+// paths, so one fingerprint identifies exactly one list.
+export function declaredServiceFiles(release) {
+  const files = release?.serviceFiles;
+  if (!Array.isArray(files) || !files.length || files.length > SERVICE_FILES_LIMIT)
+    throw new Error('INVALID_SERVICE_FILES');
+  let previous = '';
+  for (const name of files) {
+    validateBundlePath(name);
+    if (name <= previous) throw new Error('INVALID_SERVICE_FILES');
+    previous = name;
+  }
+  return [...files];
 }
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 export function assertVersion(version) {
@@ -88,13 +134,20 @@ async function requiredFile(root, relative, maximum = BUNDLE_LIMITS.file) {
   if (!stat.size || stat.size > maximum) throw new Error(`INVALID_APPLICATION_FILE:${relative}`);
   return full;
 }
+async function readMetadata(root, relative) {
+  return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(await readFile(await requiredFile(root, relative, 256 * 1024))));
+}
 export async function assertCompleteUpdateTree(root, expected) {
   assertVersion(expected.version); assertPlatform(expected.platform);
   await assertDirectoryTree(root);
-  for (const relative of requiredApplicationFiles(expected.platform)) await requiredFile(root, relative);
-  const metadata = async relative => JSON.parse(new TextDecoder('utf-8', {fatal: true})
-    .decode(await readFile(await requiredFile(root, relative, 256 * 1024))));
-  const release = await metadata('release.json'), pkg = await metadata('package.json');
+  // release.json declares the layout; its completeness is checked again below.
+  const release = await readMetadata(root, 'release.json'), fingerprintScheme = releaseFingerprintScheme(release);
+  if (expected.fingerprintScheme !== undefined && expected.fingerprintScheme !== fingerprintScheme)
+    throw new Error('APPLICATION_IDENTITY_MISMATCH');
+  for (const relative of requiredApplicationFiles(expected.platform, fingerprintScheme)) await requiredFile(root, relative);
+  for (const relative of fingerprintScheme === 2 ? declaredServiceFiles(release) : [])
+    await requiredFile(root, relative, SERVICE_FILE_LIMIT);
+  const pkg = await readMetadata(root, 'package.json');
   if (release.name !== 'Ft_Next' || release.version !== expected.version || release.platform !== expected.platform ||
       release.updaterProtocol !== 1 || release.stateCompatibility !== 1 ||
       !/^[a-f0-9]{64}$/.test(release.serviceFingerprint ?? '') ||
@@ -130,10 +183,16 @@ async function hashFile(file) {
   for await (const chunk of createReadStream(file)) hash.update(chunk);
   return hash.digest('hex');
 }
+// Bundles without a scheme field are legacy (1), like release.json.
+const bundleHeaderScheme = header => header.fingerprintScheme === undefined ? 1 : header.fingerprintScheme;
 function validateHeader(header, expected) {
   if (!header || header.schema !== 1 || !Array.isArray(header.files)) throw new Error('INVALID_BUNDLE_HEADER');
   assertVersion(header.version); assertPlatform(header.platform);
   if (header.version !== expected.version || header.platform !== expected.platform) throw new Error('BUNDLE_TARGET_MISMATCH');
+  // A scheme 2 bundle declares it before extraction so completeness is still
+  // checked against the right layout before any file is written.
+  const fingerprintScheme = bundleHeaderScheme(header);
+  if (fingerprintScheme !== 1 && fingerprintScheme !== 2) throw new Error('INCOMPATIBLE_RELEASE');
   if (!header.files.length || header.files.length > BUNDLE_LIMITS.files) throw new Error('BUNDLE_FILE_LIMIT');
   let bytes = 0, previous = '';
   // Record directories too: Foo/a and foo/b collide on Windows even if file names differ.
@@ -158,7 +217,7 @@ function validateHeader(header, expected) {
     if (bytes > BUNDLE_LIMITS.expanded) throw new Error('BUNDLE_SIZE_LIMIT');
   }
   const indexed = new Map(header.files.map(file => [file.path, file.bytes]));
-  for (const relative of requiredApplicationFiles(expected.platform))
+  for (const relative of requiredApplicationFiles(expected.platform, fingerprintScheme))
     if (!indexed.has(relative) || indexed.get(relative) === 0) throw new Error(`INCOMPLETE_UPDATE:${relative}`);
   return bytes;
 }
@@ -193,9 +252,11 @@ export async function createUpdateBundle({sourceRoot, destination, version, plat
     }
   }
   files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
-  const header = {schema: 1, version, platform, files};
+  const fingerprintScheme = releaseFingerprintScheme(await readMetadata(sourceRoot, 'release.json'));
+  // Legacy bundles keep their exact historical header; only scheme 2 declares itself.
+  const header = {schema: 1, version, platform, ...(fingerprintScheme === 2 ? {fingerprintScheme} : {}), files};
   const expandedBytes = validateHeader(header, {version, platform});
-  await assertCompleteUpdateTree(sourceRoot, {version, platform});
+  await assertCompleteUpdateTree(sourceRoot, {version, platform, fingerprintScheme});
   const json = Buffer.from(JSON.stringify(header));
   if (json.length > BUNDLE_LIMITS.header) throw new Error('BUNDLE_HEADER_LIMIT');
   const length = Buffer.alloc(4); length.writeUInt32BE(json.length);
@@ -303,7 +364,8 @@ export async function extractUpdateBundle({archive, stageRoot, expected}) {
     }
     if (await reader.take(1)) throw new Error('TRAILING_BUNDLE_DATA');
     await pumping;
-    await assertCompleteUpdateTree(stageRoot, expected);
+    // The header's declared layout must be the one release.json describes.
+    await assertCompleteUpdateTree(stageRoot, {...expected, fingerprintScheme: bundleHeaderScheme(header)});
     return {version: header.version, platform: header.platform, expandedBytes, entries: header.files.length};
   } catch (error) {
     input.destroy(); gunzip.destroy(); meter.destroy();

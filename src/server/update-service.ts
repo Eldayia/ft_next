@@ -2,6 +2,7 @@ import https from 'node:https';
 import {createHash, randomBytes} from 'node:crypto';
 import {lstat, open, unlink} from 'node:fs/promises';
 import path from 'node:path';
+import {declaredServiceFiles} from '../../scripts/update-bundle.mjs';
 import {managedLaunch} from './lifecycle.js';
 import type {PublicUpdateJob} from '../../scripts/update-core.mjs';
 export type {PublicUpdateJob} from '../../scripts/update-core.mjs';
@@ -26,6 +27,9 @@ export interface UpdateArtifact {
 export interface UpdateManifest {
   schema: 1; repository: 'Eldayia/ft_next'; version: string; tag: string; commit: string;
   minUpdaterProtocol: 1; stateCompatibility: 1; serviceFingerprint: string; artifacts: UpdateArtifact[];
+  // Fingerprint scheme 2: the release names the files its serviceFingerprint covers, so
+  // a later release may drop the legacy layout. Both fields come together or not at all.
+  fingerprintScheme?: 2; serviceFiles?: string[];
 }
 export interface UpdateStatus {
   currentVersion: string; latestVersion?: string; releaseUrl?: string; available: boolean;
@@ -45,10 +49,26 @@ const positive = (value: unknown, max: number): value is number => Number.isSafe
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const keys = (value: Record<string, unknown>, expected: string[]) => Object.keys(value).sort().join(',') === expected.sort().join(',');
 export const updateError = (code: string, status = 409) => Object.assign(new Error(code), {code, status});
+const MANIFEST_KEYS = ['schema', 'repository', 'version', 'tag', 'commit', 'minUpdaterProtocol',
+  'stateCompatibility', 'serviceFingerprint', 'artifacts'];
+const SCHEME_2_MANIFEST_KEYS = [...MANIFEST_KEYS, 'fingerprintScheme', 'serviceFiles'];
+// A legacy manifest must name the installed service contract exactly. A scheme 2
+// manifest declares its own file list, which the updater verifies against the
+// staged files: a different fingerprint is then not a mismatch.
+export const declaresServiceContract = (manifest: UpdateManifest, installed: string | undefined) =>
+  manifest.fingerprintScheme === 2 || manifest.serviceFingerprint === installed;
 
 export function parseUpdateManifest(value: unknown): UpdateManifest {
   const bad = () => { throw updateError('INVALID_MANIFEST', 502); };
-  if (!object(value) || !keys(value, ['schema', 'repository', 'version', 'tag', 'commit', 'minUpdaterProtocol', 'stateCompatibility', 'serviceFingerprint', 'artifacts'])) return bad();
+  if (!object(value)) return bad();
+  // Exactly one of the two known shapes: the historical manifest, or a scheme 2
+  // release declaring the files its fingerprint covers. Anything else is unknown.
+  const scheme2 = keys(value, SCHEME_2_MANIFEST_KEYS);
+  if (!scheme2 && !keys(value, MANIFEST_KEYS)) return bad();
+  if (scheme2) {
+    if (value.fingerprintScheme !== 2) return bad();
+    try { declaredServiceFiles(value); } catch { return bad(); }
+  }
   if (value.schema !== 1 || value.repository !== REPOSITORY || !stableVersion(value.version) || value.tag !== `v${value.version}` ||
       typeof value.commit !== 'string' || !/^[a-f0-9]{40}$/.test(value.commit) || value.minUpdaterProtocol !== 1 ||
       value.stateCompatibility !== 1 || !hash(value.serviceFingerprint) || !Array.isArray(value.artifacts) ||
@@ -179,7 +199,8 @@ export function createUpdateNetwork(transport: NetworkTransport = networkTranspo
 }
 
 export type UpdateCore = Pick<typeof import('../../scripts/update-core.mjs'),
-  'serviceFingerprint' | 'inspectInstallation' | 'createUpdateJob' | 'stageUpdateJob' | 'readUpdateJob' | 'readActiveUpdateJob' | 'updateUpdateJob' | 'abandonUpdateJob'>;
+  'serviceFingerprint' | 'inspectInstallation' | 'createUpdateJob' | 'stageUpdateJob' | 'readUpdateJob' | 'readActiveUpdateJob' | 'updateUpdateJob' | 'abandonUpdateJob'> &
+  Partial<Pick<typeof import('../../scripts/update-core.mjs'), 'declaredServiceFingerprint'>>;
 async function loadCore(): Promise<UpdateCore> {
   return await import('../../scripts/update-core.mjs');
 }
@@ -195,7 +216,10 @@ export async function installationSupport(root: string, core: UpdateCore, superv
     if (marker.schema !== 1 || !['portable', 'installed'].includes(marker.mode) || marker.platform !== platform || marker.updaterProtocol !== 1 ||
         release.updaterProtocol !== 1 || release.stateCompatibility !== 1 || release.platform !== platform || !hash(release.serviceFingerprint))
       return no('INVALID_INSTALLATION');
-    const fingerprint = await core.serviceFingerprint(root);
+    // The installed release's own scheme decides how its fingerprint is recomputed.
+    const declared = core.declaredServiceFingerprint;
+    if (release.fingerprintScheme === 2 && !declared) return no('INVALID_INSTALLATION');
+    const fingerprint = declared && release.fingerprintScheme === 2 ? await declared(root, release) : await core.serviceFingerprint(root);
     if (fingerprint !== release.serviceFingerprint) return no('SERVICE_MISMATCH');
     return {supported: true, platform, serviceFingerprint: fingerprint};
   } catch { return no('INVALID_INSTALLATION'); }
@@ -262,7 +286,7 @@ export function createUpdateService(options: {
         const info = {currentVersion: options.version, latestVersion: manifest.version, releaseUrl,
           available: stableVersion(options.version) && newer(manifest.version, options.version), supported: true, cachedUntil: until};
         if (!artifact) return {...info, supported: false, unsupportedReason: 'UNSUPPORTED_PLATFORM'};
-        if (manifest.serviceFingerprint !== installation.serviceFingerprint) return {...info, supported: false, unsupportedReason: 'SERVICE_MISMATCH'};
+        if (!declaresServiceContract(manifest, installation.serviceFingerprint)) return {...info, supported: false, unsupportedReason: 'SERVICE_MISMATCH'};
         if (info.available) { offer = {id: randomBytes(32).toString('hex'), until, manifest, artifact}; return {...info, offerId: offer.id}; }
         return info;
       } catch { return {...base, unsupportedReason: 'UPDATE_METADATA_UNAVAILABLE', cachedUntil: now() + 60_000}; }
@@ -282,7 +306,7 @@ export function createUpdateService(options: {
     if (!installation.supported) throw updateError('UNSUPPORTED_INSTALLATION');
     if (!offer || offer.id !== offerId || offer.until <= now()) throw updateError('OFFER_EXPIRED');
     if (busy || activeJob || applying) throw updateError('UPDATE_BUSY');
-    if (offer.manifest.serviceFingerprint !== installation.serviceFingerprint) throw updateError('UNSUPPORTED_INSTALLATION');
+    if (!declaresServiceContract(offer.manifest, installation.serviceFingerprint)) throw updateError('UNSUPPORTED_INSTALLATION');
     busy = true;
     const chosen = offer;
     try {

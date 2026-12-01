@@ -1,6 +1,6 @@
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { randomBytes, createHash } from 'node:crypto';
-import {pool} from './db.js';
+import {sessionUser,createSession,extendSession,deleteSession} from './db-local.js';
 import {trackHandler} from './lifecycle.js';
 
 export type User={id:string;username:string;must_change:boolean};
@@ -9,6 +9,7 @@ declare global { namespace Express { interface Request { user?:User; tokenHash?:
 // Application locale sans mot de passe : la session dure un an et se prolonge
 // à chaque ouverture, pour ne pas redemander le blaze.
 const SESSION_DAYS=365;
+const DAY_MS=86_400_000;
 const digest=(s:string)=>createHash('sha256').update(s).digest('hex');
 const cookie=(token:string)=>`next_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_DAYS*86400}`;
 
@@ -16,13 +17,10 @@ export const identify=trackHandler(async(req:Request,res:Response,next:NextFunct
   const token=req.headers.cookie?.split(';').map(x=>x.trim()).find(x=>x.startsWith('next_session='))?.slice(13);
   if(token){
     req.tokenHash=digest(token);
-    const r=await pool.query(
-      'SELECT u.id,u.username,u.must_change FROM auth_sessions s JOIN users u ON u.id=s.user_id WHERE token_hash=$1 AND expires_at>now()',
-      [req.tokenHash]
-    );
-    req.user=r.rows[0];
+    const now=Date.now();
+    req.user=sessionUser(req.tokenHash,now)??undefined;
     if(req.user&&req.path==='/auth/me'){
-      await pool.query(`UPDATE auth_sessions SET expires_at=now()+interval '${SESSION_DAYS} days' WHERE token_hash=$1`,[req.tokenHash]);
+      await extendSession(req.tokenHash,now+SESSION_DAYS*DAY_MS);
       res.setHeader('Set-Cookie',cookie(token));
     }
   }
@@ -54,25 +52,14 @@ auth.post('/login',trackHandler(async(req,res)=>{
     return res.status(400).json({error:'Choisis un blaze de 1 à 32 caractères.'});
   }
 
-  let r=await pool.query('SELECT id,username,must_change FROM users WHERE username=$1',[username]);
-  let user:User|undefined=r.rows[0];
-  if(!user){
-    const id='user-'+randomBytes(12).toString('hex');
-    r=await pool.query(
-      'INSERT INTO users(id,username,password_hash,must_change) VALUES($1,$2,$3,false) RETURNING id,username,must_change',
-      [id,username,'']
-    );
-    user=r.rows[0];
-  }
-
   const token=randomBytes(32).toString('hex');
-  await pool.query(`INSERT INTO auth_sessions VALUES ($1,$2,now()+interval '${SESSION_DAYS} days')`,[digest(token),user!.id]);
+  const user=await createSession(username,digest(token),Date.now()+SESSION_DAYS*DAY_MS,()=> 'user-'+randomBytes(12).toString('hex'));
   res.setHeader('Set-Cookie',cookie(token));
   res.json({user});
 }));
 
 auth.post('/logout',trackHandler(async(req,res)=>{
-  if(req.tokenHash)await pool.query('DELETE FROM auth_sessions WHERE token_hash=$1',[req.tokenHash]);
+  if(req.tokenHash)await deleteSession(req.tokenHash);
   res.setHeader('Set-Cookie','next_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
   res.json({ok:true});
 }));

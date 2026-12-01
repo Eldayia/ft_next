@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { constants, createReadStream } from 'node:fs';
 import { access, chmod, copyFile, cp, lstat, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { COMPILED_RUNTIME_FILES } from './update-bundle.mjs';
 
 export const PORTABLE_PLATFORMS = Object.freeze(['linux-x64', 'win32-x64', 'darwin-arm64']);
 export function assertPackagingTarget(platform, arch) {
@@ -33,7 +34,9 @@ export async function stageApplication(repo, stage) {
     await cp(path.join(repo, name), path.join(stage, name), { recursive: true });
   }
   await mkdir(path.join(stage, 'scripts'), { recursive: true });
-  for (const name of ['services.ts', 'path-identity.ts', 'Containerfile.runner', 'seccomp-runner.json'])
+  for (const name of ['services.ts', 'path-identity.ts', 'Containerfile.runner', 'seccomp-runner.json',
+    // Plain-MJS runtime scripts beside the compiled server (dist/ is copied above).
+    ...COMPILED_RUNTIME_FILES.filter(name => name.startsWith('scripts/')).map(name => path.basename(name))])
     await copyRegularFile(path.join(repo, 'scripts', name), path.join(stage, 'scripts', name), repo);
   for (const name of ['package.json', 'package-lock.json', 'vite.config.ts', 'index.html'])
     await copyRegularFile(path.join(repo, name), path.join(stage, name), repo);
@@ -142,10 +145,9 @@ export async function removeDependencyBins(stage) {
 }
 
 export async function assertCompleteStage(stage) {
-  for (const name of [...kernelFiles, 'launch.sh', 'launch-desktop.sh', 'launch.cmd', 'launch-desktop.cmd']) {
+  for (const name of [...kernelFiles, ...COMPILED_RUNTIME_FILES, 'launch.sh', 'launch-desktop.sh', 'launch.cmd', 'launch-desktop.cmd'])
     if (!(await lstat(path.join(stage, name))).isFile())
       throw new Error(`Paquet portable incomplet : ${name}`);
-  }
 }
 
 export async function hashFile(file) {

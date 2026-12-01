@@ -1,6 +1,7 @@
-import type {Platform} from './update-bundle.mjs';
+import type {FingerprintScheme, Platform} from './update-bundle.mjs';
 export type UpdatePhase = 'downloading' | 'verifying' | 'extracting' | 'staged' | 'draining' | 'switching' | 'checking' | 'committed' | 'rolled-back' | 'failed';
 export interface PublicUpdateJob {id: string; targetVersion: string; phase: UpdatePhase; downloadedBytes?: number; totalBytes?: number; errorCode?: string}
+/** Fingerprint scheme 1 file list. Never rename, extend or edit: old updaters pin it. */
 export const SERVICE_FILES: readonly string[];
 export const UPDATE_PHASES: readonly UpdatePhase[];
 export function assertJobId(id: unknown): asserts id is string;
@@ -9,7 +10,9 @@ export function atomicJSON(file: string, value: unknown): Promise<void>;
 export function acquireHelperLock(installRoot: string): Promise<() => Promise<void>>;
 export function acquireInstallationProcessLock(installRoot: string, kind: 'supervisor' | 'updater'): Promise<() => Promise<void>>;
 export function serviceFingerprint(root: string): Promise<string>;
-export function inspectInstallation(installRoot: string): Promise<{installation: {schema: 1; mode: 'installed' | 'portable'; platform: Platform; updaterProtocol: 1}; release: {version: string; platform: Platform; updaterProtocol: 1; stateCompatibility: 1; serviceFingerprint: string}}>;
+/** Fingerprint scheme 2: same hash construction over the files the release declares (release.json serviceFiles). */
+export function declaredServiceFingerprint(root: string, release: unknown): Promise<string>;
+export function inspectInstallation(installRoot: string): Promise<{installation: {schema: 1; mode: 'installed' | 'portable'; platform: Platform; updaterProtocol: 1}; release: {version: string; platform: Platform; updaterProtocol: 1; stateCompatibility: 1; serviceFingerprint: string; fingerprintScheme: FingerprintScheme}}>;
 export function createUpdateJob(options: {installRoot: string; version: string; platform: Platform}): Promise<{jobId: string; archivePath: string; stageRoot: string}>;
 export function updateUpdateJob(installRoot: string, jobId: string, patch: {phase?: 'downloading' | 'verifying' | 'extracting'; downloadedBytes?: number; totalBytes?: number; errorCode?: string}): Promise<PublicUpdateJob>;
 export function abandonUpdateJob(installRoot: string, jobId: string, errorCode?: string): Promise<void>;

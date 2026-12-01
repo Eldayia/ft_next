@@ -5,8 +5,11 @@ import {spawn} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {MANAGED_PATHS, assertCompleteUpdateTree, assertDirectoryTree, assertPlatform, assertVersion, extractUpdateBundle} from './update-bundle.mjs';
+import {MANAGED_PATHS, assertCompleteUpdateTree, assertDirectoryTree, assertPlatform, assertVersion, declaredServiceFiles,
+  extractUpdateBundle, releaseFingerprintScheme} from './update-bundle.mjs';
 
+// Fingerprint scheme 1 (legacy): the file list is implicit and shared by every
+// updater up to the transition release. Never rename, extend or edit these.
 export const SERVICE_FILES = Object.freeze([
   'scripts/services.ts', 'scripts/path-identity.ts', 'scripts/Containerfile.runner',
   'scripts/seccomp-runner.json', 'src/server/db.ts',
@@ -108,10 +111,9 @@ async function localDirectories(root) {
     await assertDirectoryTree(directory);
   }
 }
-export async function serviceFingerprint(root) {
-  await assertDirectoryTree(root);
+async function hashServiceFiles(root, names) {
   const hash = createHash('sha256');
-  for (const name of SERVICE_FILES) {
+  for (const name of names) {
     const file = path.join(root, ...name.split('/'));
     await assertDirectoryTree(path.dirname(file));
     const stat = await regular(file);
@@ -124,13 +126,26 @@ export async function serviceFingerprint(root) {
   }
   return hash.digest('hex');
 }
+export async function serviceFingerprint(root) {
+  await assertDirectoryTree(root);
+  return hashServiceFiles(root, SERVICE_FILES);
+}
+// Fingerprint scheme 2: the release itself names the files that define its
+// service contract (release.json `serviceFiles`), so a later release may drop
+// the legacy sources without this updater rejecting it.
+export async function declaredServiceFingerprint(root, release) {
+  await assertDirectoryTree(root);
+  return hashServiceFiles(root, declaredServiceFiles(release));
+}
 async function releaseMetadata(root) {
   const metadata = await readJSON(path.join(root, 'release.json'));
   assertVersion(metadata.version); assertPlatform(metadata.platform);
   if (metadata.updaterProtocol !== 1 || metadata.stateCompatibility !== 1 ||
       !HASH.test(metadata.serviceFingerprint ?? '')) throw new Error('INCOMPATIBLE_RELEASE');
-  if (metadata.serviceFingerprint !== await serviceFingerprint(root)) throw new Error('SERVICE_FINGERPRINT_MISMATCH');
-  return metadata;
+  const fingerprintScheme = releaseFingerprintScheme(metadata);
+  const computed = fingerprintScheme === 1 ? await serviceFingerprint(root) : await declaredServiceFingerprint(root, metadata);
+  if (metadata.serviceFingerprint !== computed) throw new Error('SERVICE_FINGERPRINT_MISMATCH');
+  return {...metadata, fingerprintScheme};
 }
 export async function inspectInstallation(installRoot) {
   const root = path.resolve(installRoot);
@@ -267,19 +282,35 @@ export async function abandonUpdateJob(installRoot, jobId, errorCode = 'UPDATE_F
     await releaseActive(p, jobId);
   });
 }
+// Updater-critical files rechecked after staging, by target layout. Scheme 1 is
+// the exact legacy list; scheme 2 replaces the tsx entry point by the compiled
+// server and the plain-MJS scripts it runs beside.
+const UPDATER_FILES = Object.freeze(['scripts/supervisor.mjs', 'scripts/update-core.mjs',
+  'scripts/update-helper.mjs', 'scripts/update-bundle.mjs', 'scripts/podman-target.mjs']);
+const LAYOUT_ENTRIES = Object.freeze({
+  1: ['src/server/index.ts', 'node_modules/tsx/dist/loader.mjs'],
+  2: ['dist/server/index.js', 'scripts/runtime-services.mjs', 'scripts/migrate-postgres.mjs', 'scripts/sqlite-schema.mjs'],
+});
+function updaterEntries(fingerprintScheme, platform) {
+  return [...UPDATER_FILES, ...LAYOUT_ENTRIES[fingerprintScheme],
+    platform === 'win32-x64' ? 'runtime/node.exe' : 'runtime/bin/node'];
+}
 async function validateStaged(p, job) {
   await assertCompleteUpdateTree(p.stageRoot, {version: job.targetVersion, platform: job.platform});
   const current = await releaseMetadata(p.root), next = await releaseMetadata(p.stageRoot);
+  // A scheme 1 target must keep the installed service contract byte for byte. A
+  // scheme 2 target carries its own explicit file list, which releaseMetadata
+  // already matched; returning to the legacy layout is never an update path.
+  const compatible = next.fingerprintScheme === 2 ||
+    (current.fingerprintScheme === 1 && next.serviceFingerprint === job.serviceFingerprint);
   if (current.version !== job.fromVersion || current.platform !== job.platform ||
       current.serviceFingerprint !== job.serviceFingerprint ||
       next.version !== job.targetVersion || next.platform !== job.platform ||
-      next.stateCompatibility !== job.stateCompatibility || next.serviceFingerprint !== job.serviceFingerprint)
+      next.stateCompatibility !== job.stateCompatibility || !compatible)
     throw new Error('INCOMPATIBLE_UPDATE');
   const pkg = await readJSON(path.join(p.stageRoot, 'package.json'));
   if (pkg.version !== job.targetVersion) throw new Error('PACKAGE_VERSION_MISMATCH');
-  for (const name of ['src/server/index.ts', 'scripts/supervisor.mjs', 'scripts/update-core.mjs',
-    'scripts/update-helper.mjs', 'scripts/update-bundle.mjs', 'scripts/podman-target.mjs',
-    'node_modules/tsx/dist/loader.mjs', job.platform === 'win32-x64' ? 'runtime/node.exe' : 'runtime/bin/node'])
+  for (const name of updaterEntries(next.fingerprintScheme, job.platform))
     await regular(path.join(p.stageRoot, ...name.split('/')));
 }
 export async function stageUpdateJob({installRoot, jobId}) {

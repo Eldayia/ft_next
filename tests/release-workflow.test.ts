@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {execFile} from 'node:child_process';
-import {cp, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile} from 'node:fs/promises';
+import {cp, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile, realpath} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
@@ -21,9 +21,11 @@ const fingerprint = 'b'.repeat(64);
 const digest = (data: string) => ({bytes: Buffer.byteLength(data), sha256: createHash('sha256').update(data).digest('hex')});
 
 async function fixture(t: {after: (fn: () => Promise<void>) => void}, windowsVersion = version) {
-  const base = process.platform === 'linux' ? '/tmp/opencode' : os.tmpdir();
+  // Resolve the real scratch root: macOS exposes its per-user tmpdir under the
+  // /var -> /private/var link, which release path checks refuse by design.
+  const base = os.tmpdir();
   await mkdir(base, {recursive: true});
-  const root = await mkdtemp(path.join(base, 'ft next release fixtures é '));
+  const root = await mkdtemp(path.join(await realpath(base), 'ft next release fixtures é '));
   t.after(() => rm(root, {recursive: true, force: true}));
   const directories: string[] = [];
   for (const platform of platforms) {
@@ -453,6 +455,9 @@ test('workflows: packaging Linux, Windows et macOS obligatoire, tests CI réutil
     'auth.test.ts', 'db-config.test.ts', 'runner.test.ts', 'runner-solutions.test.ts',
     'content-solutions.test.ts', 'services-path-identity.test.ts', 'portable-packaging.test.ts',
     'supervisor-launch.test.ts',
+    // Linux-only on purpose: they assert POSIX file modes (0o600/0o700) or
+    // umask-derived modes (0o755/0o644) that Windows stat never reports.
+    'runner-unavailable.test.ts', 'sqlite-migration.test.ts',
   ];
   const classified = [...selected(ci), ...linuxOnly].sort();
   assert.equal(new Set(classified).size, classified.length, 'Duplicate or POSIX-only Windows test');

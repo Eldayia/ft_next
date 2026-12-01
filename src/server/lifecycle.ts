@@ -127,7 +127,7 @@ export function createLifecycle(options: {
         if (restartOldRequired) throw error('UPDATE_CLOSE_ABORTED');
       } catch (error: any) {
         // No accepted handler/runner/transaction remains at this barrier.
-        // An idle PG client or HTTP close failure must not strand the app,
+        // An idle SQLite connection or HTTP close failure must not strand the app,
         // and MUST NOT be turned into permission to switch managed files.
         const errorCode = error?.code === 'DRAIN_TIMEOUT' ? 'UPDATE_CLOSE_TIMEOUT' : 'UPDATE_CLOSE_FAILED';
         await beforeDeadline(options.send({type: 'update-restart-old', jobId, errorCode}), Date.now() + 1000).catch(() => {});

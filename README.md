@@ -12,8 +12,8 @@
 ![Node.js 22](https://img.shields.io/badge/Node.js-22-339933?logo=nodedotjs&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-4169E1?logo=postgresql&logoColor=white)
-![Podman](https://img.shields.io/badge/Podman-runner-892CA0?logo=podman&logoColor=white)
+![SQLite](https://img.shields.io/badge/donn%C3%A9es-SQLite%20locale-003B57?logo=sqlite&logoColor=white)
+![Podman](https://img.shields.io/badge/Podman-runner%20facultatif-892CA0?logo=podman&logoColor=white)
 
 </div>
 
@@ -64,12 +64,17 @@ Ft_Next est une application locale d'entraînement au C. Elle propose des exerci
 
 | Élément | Linux x64 | Windows 10/11 x64 | macOS Apple Silicon (12+) |
 | --- | --- | --- | --- |
-| Podman | Moteur local/rootless opérationnel (subuid/subgid, espaces de noms utilisateur) | Machine Podman locale avec WSL2 opérationnel | Machine Podman locale créée (`podman machine init`) |
+| Podman | Optionnel au premier lancement : requis seulement pour **compiler** (runner C) ou pour **migrer une progression PostgreSQL héritée** | Machine Podman locale avec WSL2 opérationnel — mêmes cas seulement | Machine Podman locale créée (`podman machine init`) — mêmes cas seulement |
 | Navigateur | Récent | Récent | Récent |
-| Internet | Premier démarrage (images des services) et mises à jour | Idem | Idem |
+| Internet | Mises à jour et préparation de l'image du runner à la première compilation si absente | Idem | Idem |
+
+Un premier lancement sans compilation fonctionne sans Podman ni Internet : les données vivent dans une base SQLite locale (`.local/ft-next.db`).
 
 > [!IMPORTANT]
-> Podman est un prérequis à préparer séparément. Les installateurs Ft_Next n'installent ni Podman, ni paquets système, ne demandent pas `sudo` et ne créent pas de machine Podman. Sur un poste administré, fais valider cette préparation par ton support informatique.
+> Podman reste un prérequis à préparer séparément dès que tu compiles. Les installateurs Ft_Next n'installent ni Podman, ni paquets système, ne demandent pas `sudo` et ne créent pas de machine Podman. Sur un poste administré, fais valider cette préparation par ton support informatique.
+
+> [!NOTE]
+> Une installation existante qui possède encore `.local/db.json` (base PostgreSQL héritée) est migrée **une seule fois** vers `.local/ft-next.db` au démarrage (`scripts/migrate-postgres.mjs`, lancé par `npm start`). Podman peut être requis une fois pour lire l'ancien conteneur `ft-next-db` ; celui-ci et son volume `ft-next-postgres` sont préservés (jamais supprimés), et `db.json` devient `db.json.migrated` après succès. `FT_NEXT_SKIP_PG_MIGRATION=1` démarre volontairement avec une base vide : l'historique hérité est alors ignoré. Après la migration, la base vivante est SQLite : sauvegarde `.local/`.
 
 ### Release Linux, Windows ou macOS
 
@@ -93,19 +98,19 @@ Les releases sont publiées sur la page [Releases](https://github.com/Eldayia/ft
 
 ### Depuis les sources
 
-Ce parcours est destiné aux développeurs. Il nécessite Node.js 22 et Podman.
+Ce parcours est destiné aux développeurs. Il nécessite Node.js 22.13 ou plus (imposé par `.npmrc` avec `engine-strict`). Podman n'est requis que pour les tests du runner réel et la migration héritée.
 
 ```bash
 git clone https://github.com/Eldayia/ft_next.git
 cd ft_next
 npm install
-npx tsx scripts/services.ts   # crée .local/db.json, démarre PostgreSQL et construit l'image du runner
-npm run build                 # vérifie TypeScript puis écrit l'interface dans dist/
-npm start
+npm run services              # prépare .local/ft-next.db (SQLite, node:sqlite) ; sans Podman sur une racine fraîche
+npm run build                 # vérifie TypeScript, écrit l'interface dans dist/ et compile dist/server/index.js
+npm start                     # runtime-services puis dist/server/index.js
 ```
 
-- `scripts/services.ts` démarre PostgreSQL sur `127.0.0.1:54330` et construit l'image du runner. Ne supprime pas les données Podman existantes.
-- `npm run dev` lance uniquement le serveur en mode watch. Il sert `dist/` : lance `npm run build` au préalable.
+- `npm run services` (`scripts/runtime-services.mjs`) ne démarre jamais PostgreSQL et ne construit jamais l'image du runner : celle-ci est préparée paresseusement à la première compilation. Sur une racine héritée (`.local/db.json`), il lance la migration PostgreSQL→SQLite décrite plus haut.
+- `npm run dev` lance uniquement le serveur en mode watch (tsx) et sert `dist/` : lance `npm run build` au préalable. Sur une racine héritée, la préparation `runtime-services` doit avoir été faite avant.
 
 ## Utilisation
 
@@ -120,10 +125,10 @@ FT_NEXT_PORT=4400 npm start
 ```
 
 > [!TIP]
-> Une release tourne en arrière-plan : aucun terminal à garder ouvert. Pour l'arrêter, utilise **Quitter Ft_Next** dans le menu latéral (avec confirmation), ou depuis la racine de Ft_Next : `runtime/bin/node scripts/supervisor.mjs --stop` (Linux, macOS) ou `runtime\node.exe scripts\supervisor.mjs --stop` (Windows). Un second lancement ouvre l'instance déjà en marche. Quitter arrête aussi le conteneur PostgreSQL `ft-next-db` (`podman stop` ; données et volume `ft-next-postgres` conservés). Fermer seulement l'onglet du navigateur n'arrête pas le serveur.
+> Une release tourne en arrière-plan : aucun terminal à garder ouvert. Pour l'arrêter, utilise **Quitter Ft_Next** dans le menu latéral (avec confirmation), ou depuis la racine de Ft_Next : `runtime/bin/node scripts/supervisor.mjs --stop` (Linux, macOS) ou `runtime\node.exe scripts\supervisor.mjs --stop` (Windows). Un second lancement ouvre l'instance déjà en marche. À la sortie explicite, l'ancien conteneur PostgreSQL `ft-next-db` est arrêté (`podman stop`, sans suppression) **seulement** s'il existe encore et appartient à cette installation ; sur une racine SQLite fraîche, aucune commande Podman n'est appelée. Fermer seulement l'onglet du navigateur n'arrête pas le serveur.
 
 > [!NOTE]
-> Les raccourcis Linux et Windows créés à l'installation ne sont pas réécrits par la mise à jour automatique. Un raccourci créé par la 0.1.1 lance l'ancienne installation (ancien nom, terminal ouvert) : supprime-le avant d'installer la release suivante, qui ne remplace jamais un raccourci existant, ou lance `launch-desktop.sh` / `launch-desktop.cmd`. Avant de désinstaller la 0.1.1, exporte ta progression (**Compte et réglages** → **Exporter ma progression**) puis importe-la dans la nouvelle installation ; arrête et supprime l'ancien conteneur `next-friends-db` (il occupe `127.0.0.1:54330`) et ne supprime l'ancien volume qu'après cet export. Détails : `docs/RELEASES.md`.
+> Les raccourcis Linux et Windows créés à l'installation ne sont pas réécrits par la mise à jour automatique. Un raccourci créé par la 0.1.1 lance l'ancienne installation (ancien nom, terminal ouvert) : supprime-le avant d'installer la release suivante, qui ne remplace jamais un raccourci existant, ou lance `launch-desktop.sh` / `launch-desktop.cmd`. Avant de désinstaller la 0.1.1, exporte ta progression (**Compte et réglages** → **Exporter ma progression**) puis importe-la dans la nouvelle installation ; arrête l'ancien conteneur `next-friends-db` (il occupe `127.0.0.1:54330`) et conserve l'ancien volume tant que l'import n'est pas vérifié : il contient la progression. Détails : `docs/RELEASES.md`.
 
 **Thème.** Le sélecteur (écran d'entrée et **Compte et réglages**) propose Catppuccin Mocha (défaut), Catppuccin Macchiato, Catppuccin Frappé, Catppuccin Latte (clair), Sombre classique, Clair neutre et Automatique (Mocha ou Latte selon ton appareil). Le choix est mémorisé dans le navigateur.
 
@@ -131,7 +136,7 @@ FT_NEXT_PORT=4400 npm start
 
 **Raccourcis clavier.** `Alt+1` à `Alt+5` : Maintenant, Apprendre, Simuler, Progrès, Compte. `/` : rechercher un exercice. `?` : aide (la liste complète s'y trouve). `Alt+U` : aller à la mise à jour. `Échap` : revenir depuis une fiche ou une leçon. Ils sont inactifs dans un champ de saisie, dans l'éditeur de code, pendant une session et pendant une mise à jour.
 
-**Sauvegarde.** Dans **Compte et réglages**, **Exporter ma progression** enregistre ton parcours dans un fichier `.json`, et **Importer une sauvegarde** le restaure (sur le même ordinateur ou un autre), en remplaçant la progression du blaze connecté. Exporte avant de réinstaller Podman ou de changer d'ordinateur.
+**Sauvegarde.** Dans **Compte et réglages**, **Exporter ma progression** enregistre ton parcours dans un fichier `.json` (un fichier par blaze, format 1), et **Importer une sauvegarde** le restaure (sur le même ordinateur ou un autre), en remplaçant la progression du blaze connecté. Une copie complète du dossier `.local/` est une sauvegarde encore plus large : la base vivante `ft-next.db` s'y trouve. Le volume `ft-next-postgres` d'une installation migrée n'est plus écrit : c'est un historique, à conserver.
 
 ### Éditeur de code
 
@@ -174,36 +179,40 @@ Ft_Next n'a pas de mot de passe : sur un ordinateur partagé, lis les limites av
 
 ## Architecture rapide
 
-Ft_Next est un **monolithe modulaire TypeScript** : une interface React, une API Express locale, un moteur d'apprentissage et PostgreSQL. Le runner de code C est le seul composant séparé.
+Ft_Next est un **monolithe modulaire TypeScript** : une interface React, une API Express locale, un moteur d'apprentissage et une base SQLite locale (`node:sqlite`, `.local/ft-next.db`). Le runner de code C est le seul composant séparé, initialisé à la demande.
 
 ```text
-UI (React) → API locale (Express) → Session / Learning Engine → PostgreSQL
+UI (React) → API locale (Express) → Session / Learning Engine → SQLite (.local/ft-next.db)
                                   ↘ CodeRunner → Podman → cc + tests
 ```
 
 | Dossier | Contenu |
 | --- | --- |
 | `src/core/` | Moteur d'apprentissage, sessions, types |
-| `src/server/` | API Express, base de données, runner, mises à jour |
+| `src/server/` | API Express, base SQLite, runner, mises à jour |
 | `src/ui/` | Interface React |
 | `content/` | Exercices, leçons et simulations (format décrit dans `docs/CONTENT_FORMAT.md`) |
-| `scripts/` | Services Podman, lanceurs, packaging et mises à jour |
-| `tests/` | Tests unitaires (`*.test.ts`) et E2E (`*.e2e.ts`) |
+| `scripts/` | Préparation des données, migration PostgreSQL→SQLite, lanceurs, packaging et mises à jour |
+| `tests/` | Tests (`*.test.ts`) et E2E (`*.e2e.ts`) |
 | `docs/` | Documentation technique et produit |
 
-Le runner exécute le code utilisateur sans réseau, avec système de fichiers en lecture seule, capacités retirées, utilisateur non-root et limites de ressources. PostgreSQL et l'API n'écoutent que sur localhost ; le runner n'a aucun identifiant de base de données. Détails dans [docs/RUNNER_SECURITY.md](docs/RUNNER_SECURITY.md).
+Les releases exécutent directement le serveur compilé `dist/server/index.js` ; en sources, `npm run dev` lance le même serveur via tsx. `tsx` et `pg` restent des dépendances réelles mais ne sont pas utilisées à l'exécution du serveur compilé : les anciens updaters exigent leur présence (empreinte legacy des services).
+
+Le runner exécute le code utilisateur sans réseau, avec système de fichiers en lecture seule, capacités retirées, utilisateur non-root et limites de ressources. Son image est construite ou vérifiée à la première compilation, pas au démarrage : sans Podman, l'application démarre et une compilation répond 503 sans enregistrer de résultat. L'API n'écoute que sur `127.0.0.1` ; la base est un simple fichier local ; le runner n'a aucun identifiant de base de données. Détails dans [docs/RUNNER_SECURITY.md](docs/RUNNER_SECURITY.md).
 
 ## Tests
 
-Les tests unitaires et E2E nécessitent les services locaux : lance `npx tsx scripts/services.ts` au préalable. `tests/test-server.ts` lit `.local/db.json` et se connecte à PostgreSQL sur le port `54330` ; il crée une base `ft_next_test_*` aléatoire et la supprime à la fermeture.
-
 | Commande | Usage |
 | --- | --- |
-| `npm test` | Tests unitaires (moteur, runner, sessions, auth, mises à jour) |
-| `npx tsx --test tests/runner.test.ts` | Un fichier de test ciblé |
-| `npm run build` | Vérification TypeScript puis build de l'interface |
-| `npm run test:e2e` | Scénarios navigateur (Chromium) |
-| `npm run test:all` | `npm test`, puis build, puis E2E |
+| `npm run test:unit` | Suite portable : tous les `tests/*.test.ts` sauf les tests du runner réel. Ni Podman, ni PostgreSQL, ni le vrai `.local/` |
+| `npm run test:services` | Tests du runner réel (`tests/runner.test.ts`, `tests/runner-solutions.test.ts`) : Podman requis |
+| `npm test` | Suite complète `tests/*.test.ts` (runner réel inclus : Podman requis) |
+| `npx tsx --test tests/<nom>.test.ts` | Un fichier de test ciblé |
+| `npm run build` | Vérification TypeScript, interface Vite puis serveur compilé `dist/server/index.js` |
+| `npm run test:e2e` | Scénarios navigateur (Chromium) ; les scénarios de compilation exigent Podman |
+| `npm run test:all` | `test:unit`, `test:services`, `build`, puis E2E |
+
+`tests/test-server.ts` démarre chaque serveur de test avec une base SQLite jetable (`FT_NEXT_DB_PATH`) dans un dossier temporaire : pas de PostgreSQL ni de `db.json`, et jamais le vrai `.local/`.
 
 > [!NOTE]
 > Les E2E utilisent Chromium. Si l'exécutable n'est pas détecté, définis `NEXT_E2E_BROWSER` avec le chemin d'un navigateur compatible.
@@ -213,8 +222,8 @@ Les tests unitaires et E2E nécessitent les services locaux : lance `npx tsx scr
 Une release publiée est aussi une source de mise à jour : Ft_Next peut proposer la dernière version stable, mais ne l'applique jamais sans ton consentement. Une activité incompatible (Hard, simulation) ou un onglet non prêt bloque l'opération.
 
 - Désactiver la vérification réseau : `FT_NEXT_UPDATE_CHECK=0`. Une panne GitHub n'empêche pas l'usage local.
-- Conserve le **même chemin racine**, le dossier `.local/` et les volumes Podman.
-- Le retour arrière protège le code, **pas la base de données** : exporte ta progression avant une mise à jour.
+- Conserve le **même chemin racine** et le dossier `.local/` : la base vivante `ft-next.db` s'y trouve. Ne supprime jamais le volume `ft-next-postgres` ni le conteneur `ft-next-db` d'une installation migrée : ils ne sont plus écrits, mais ils restent l'historique d'avant migration.
+- Le retour arrière de l'updater ne concerne que le code, jamais `.local/` : exporte malgré tout ta progression avant une opération risquée.
 
 **Publier une version** : lance le workflow *Portable and installable release* sur `main` avec `publish=true` et un niveau `bump` (`patch`, `minor`, `major`) ou une `version` explicite. Le workflow fixe la version, crée le commit et le tag, teste, puis publie les paquets Linux, Windows et macOS dans la même exécution :
 
@@ -249,5 +258,5 @@ Le détail des assets, du protocole de mise à jour et de la publication est dan
 - Les profils ne sont pas des comptes en ligne. Les données restent sur l'ordinateur.
 - La projection d'examen est une estimation prudente, jamais une prédiction de note.
 - La distribution Linux/Windows/macOS, les mises à jour intégrées et les workflows de release sont en cours de validation finale (voir [PROJECT_STATUS.md](PROJECT_STATUS.md)).
-- Sous Windows et macOS, seule une connexion vérifiée vers une machine Podman locale est acceptée.
-- Ne supprime pas le volume Podman `ft-next-postgres` ni le conteneur `ft-next-db` : ils contiennent la base de données.
+- Sous Windows et macOS, seule une connexion vérifiée vers une machine Podman locale est acceptée (runner et migration héritée uniquement).
+- Ne supprime pas le volume Podman `ft-next-postgres` ni le conteneur `ft-next-db` : depuis la migration PostgreSQL→SQLite, ils ne sont plus la base vivante (désormais `.local/ft-next.db`), mais ils restent l'historique d'avant migration.

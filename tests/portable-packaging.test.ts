@@ -88,9 +88,9 @@ test('le staging inclut les sources/dist requis mais exclut secrets, tests et d�
   const repo = path.join(temp, 'checkout with spaces');
   const stage = path.join(temp, 'stage with spaces', 'Ft_Next');
   const files = [
-    'src/server/index.ts', 'content/exercises.ts', 'public/icon.svg', 'dist/index.html',
+    'src/server/index.ts', 'content/exercises.ts', 'public/icon.svg', 'dist/index.html', 'dist/server/index.js',
     'scripts/services.ts', 'scripts/path-identity.ts', 'scripts/Containerfile.runner',
-    'scripts/seccomp-runner.json',
+    'scripts/seccomp-runner.json', 'scripts/runtime-services.mjs', 'scripts/migrate-postgres.mjs', 'scripts/sqlite-schema.mjs',
     'package.json', 'package-lock.json', 'vite.config.ts', 'index.html', 'launch.sh', 'launch-desktop.sh',
     '.local/db.json', 'tests/private.test.ts', 'node_modules/dev-only/index.js',
   ];
@@ -104,4 +104,32 @@ test('le staging inclut les sources/dist requis mais exclut secrets, tests et d�
     assert.equal(await readFile(path.join(stage, relative), 'utf8'), relative);
   for (const excluded of ['.local/db.json', 'tests/private.test.ts', 'node_modules/dev-only/index.js'])
     await assert.rejects(readFile(path.join(stage, excluded)));
+  // The compiled runtime's plain-MJS scripts are mandatory, never silently skipped.
+  await rm(path.join(repo, 'scripts/sqlite-schema.mjs'));
+  await assert.rejects(stageApplication(repo, path.join(temp, 'incomplete')), { code: 'ENOENT' });
+});
+
+test('tar est résolu par PATH sans shell, entrées relatives ignorées, et un tar relatif explicite est refusé', { skip: process.platform === 'win32' }, async t => {
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'ft next tar resolution '));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const { resolveTar, extractPortable } = await import(new URL('../scripts/portable-archive.mjs', import.meta.url).href);
+  const real = await resolveTar();
+  assert.ok(path.isAbsolute(real), real);
+  assert.equal(path.basename(real), 'tar');
+  // A relative PATH entry, or a non-executable file, is never selected.
+  const fake = path.join(temp, 'fake bin'), realDirectory = path.dirname(real);
+  await mkdir(fake, { recursive: true });
+  await writeFile(path.join(fake, 'tar'), '#!/bin/sh\nexit 0\n');
+  await assert.rejects(resolveTar({ env: { PATH: `relative/dir${path.delimiter}${fake}` } }), /tar introuvable/);
+  assert.equal(await resolveTar({ env: { PATH: `${fake}${path.delimiter}${realDirectory}` } }), real);
+  await chmod(path.join(fake, 'tar'), 0o755);
+  assert.equal(await resolveTar({ env: { PATH: `${fake}${path.delimiter}${realDirectory}` } }), path.join(fake, 'tar'));
+  assert.equal(await resolveTar({ env: { PATH: `relative/dir${path.delimiter}${fake}` } }), path.join(fake, 'tar'));
+  await assert.rejects(resolveTar({ env: { PATH: '' } }), /tar introuvable/);
+  await assert.rejects(resolveTar({ env: {} }), /tar introuvable/);
+  // The smoke helper still validates archive paths and refuses a relative executable.
+  const extracted = path.join(temp, 'extracted');
+  await mkdir(extracted);
+  await assert.rejects(extractPortable({ archive: path.join(temp, 'missing.tar.gz'), destination: extracted, platform: 'linux-x64', tar: 'tar' }),
+    /Absolute tar executable required/);
 });

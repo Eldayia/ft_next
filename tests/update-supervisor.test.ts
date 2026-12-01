@@ -4,7 +4,7 @@ import {EventEmitter} from 'node:events';
 import {spawn, spawnSync} from 'node:child_process';
 import {createServer} from 'node:net';
 import {pathToFileURL} from 'node:url';
-import {mkdtemp, mkdir, writeFile, rm, readFile} from 'node:fs/promises';
+import {mkdtemp, mkdir, writeFile, rm, readFile, realpath} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {setTimeout as delay} from 'node:timers/promises';
 import path from 'node:path';
@@ -27,10 +27,13 @@ class FakeChild extends EventEmitter {
   disconnect() { this.connected = false; this.emit('disconnect'); }
   unref() {}
 }
+// Resolve the real scratch root: macOS exposes its per-user tmpdir under the
+// /var -> /private/var link, while the supervisor canonicalizes installation
+// paths by realpath for lock ownership and process identity checks.
 const temporary = async () => {
-  const parent = process.platform === 'linux' ? '/tmp/opencode' : tmpdir();
+  const parent = tmpdir();
   await mkdir(parent, {recursive: true});
-  return mkdtemp(path.join(parent, 'ft-next-supervisor-'));
+  return mkdtemp(path.join(await realpath(parent), 'ft-next-supervisor-'));
 };
 test('supervisor port follows documented precedence and rejects invalid values', () => {
   assert.equal(resolveSupervisorPort({}), 4318);
@@ -50,15 +53,21 @@ test('exit wait rejects invalid PIDs and treats a still-live/reused PID as timeo
     owned.kill(); await exited;
   }
 });
-test('Windows launch argv encodes --import as a file URL and keeps script paths native', () => {
+test('Windows launch argv: services run runtime-services.mjs directly; the dev server keeps a file URL --import', () => {
   const root = String.raw`C:\Ft Next été 漢字`;
   const expected = 'file:///C:/Ft%20Next%20%C3%A9t%C3%A9%20%E6%BC%A2%E5%AD%97/node_modules/tsx/dist/loader.mjs';
+  // Storage preparation is plain MJS: a native script path, no loader, no URL.
   assert.deepEqual(buildSupervisorArguments(root, 'services', 'win32'),
-    ['--import', expected, String.raw`C:\Ft Next été 漢字\scripts\services.ts`]);
-  assert.deepEqual(buildSupervisorArguments(root, 'server', 'win32'),
-    ['--import', expected, String.raw`C:\Ft Next été 漢字\src\server\index.ts`]);
+    [String.raw`C:\Ft Next été 漢字\scripts\runtime-services.mjs`]);
   assert.deepEqual(buildSupervisorArguments('/ft next été', 'services', 'linux'),
-    ['--import', 'file:///ft%20next%20%C3%A9t%C3%A9/node_modules/tsx/dist/loader.mjs', '/ft next été/scripts/services.ts']);
+    ['/ft next été/scripts/runtime-services.mjs']);
+  // A packaged build runs directly; the development fallback keeps the file URL encoding.
+  assert.deepEqual(buildSupervisorArguments(root, 'server', 'win32', () => true),
+    [String.raw`C:\Ft Next été 漢字\dist\server\index.js`]);
+  assert.deepEqual(buildSupervisorArguments(root, 'server', 'win32', () => false),
+    ['--import', expected, String.raw`C:\Ft Next été 漢字\src\server\index.ts`]);
+  assert.deepEqual(buildSupervisorArguments('/ft next été', 'server', 'linux', () => false),
+    ['--import', 'file:///ft%20next%20%C3%A9t%C3%A9/node_modules/tsx/dist/loader.mjs', '/ft next été/src/server/index.ts']);
 });
 test('Node rejects c: module specifiers but accepts a real file URL with spaces/Unicode', async () => {
   const root = await temporary();
@@ -72,7 +81,7 @@ test('Node rejects c: module specifiers but accepts a real file URL with spaces/
     assert.equal(good.status, 0, good.stderr);
   } finally { await rm(root, {recursive: true, force: true}); }
 });
-test('real runSupervisor default services/server receive file URL --import argv', {timeout: 30_000}, async () => {
+test('real runSupervisor: services run directly without a loader; the dev server falls back to a tsx file URL --import', {timeout: 30_000}, async () => {
   const directory = await temporary(), root = path.join(directory, 'application été 漢字');
   const listener = createServer();
   await new Promise<void>(resolve => listener.listen(0, '127.0.0.1', resolve));
@@ -85,8 +94,8 @@ test('real runSupervisor default services/server receive file URL --import argv'
     const files: Record<string, string> = {
       'package.json': '{"name":"ft_next","version":"0.1.0","type":"module"}',
       'node_modules/tsx/dist/loader.mjs': '// no-op test preload; Node 22+ reads JS-compatible .ts\n',
-      'scripts/services.ts': `import {writeFile} from 'node:fs/promises';
-await writeFile('.local/services-argv.json',JSON.stringify(process.execArgv));`,
+      'scripts/runtime-services.mjs': `import {writeFileSync} from 'node:fs';
+writeFileSync('.local/services-argv.json',JSON.stringify({execArgv:process.execArgv,argv:process.argv}));`,
       'src/server/index.ts': `
 import http from 'node:http';
 import {writeFile} from 'node:fs/promises';
@@ -105,7 +114,7 @@ process.on('message',m=>{if(m?.type==='shutdown')server.close(()=>process.exit(0
     const harness = path.join(directory, 'default-argv-harness.mjs');
     await writeFile(harness, `
 import {runSupervisor} from ${JSON.stringify(new URL('../scripts/supervisor.mjs', import.meta.url).href)};
-await runSupervisor({detach:false,installRoot:process.argv[2],probePodman:()=>({argsPrefix:[]}),openBrowser:()=>{}});`);
+await runSupervisor({detach:false,installRoot:process.argv[2],openBrowser:()=>{}});`);
     supervisor = spawn(process.execPath, [harness, root], {cwd: root,
       env: {...process.env, FT_NEXT_PORT: String(port)}, stdio: ['ignore', 'pipe', 'pipe', 'ipc']});
     let errors = ''; supervisor.stderr!.on('data', data => { errors += data; });
@@ -118,9 +127,13 @@ await runSupervisor({detach:false,installRoot:process.argv[2],probePodman:()=>({
       if (!ready) await delay(50);
     }
     assert.equal(ready, true, errors);
+    // Storage preparation is plain MJS: executed directly, no --import loader.
+    const servicesArgv = JSON.parse(await readFile(path.join(root, '.local', 'services-argv.json'), 'utf8'));
+    assert.deepEqual(servicesArgv.execArgv, []);
+    assert.equal(servicesArgv.argv.at(-1), path.join(root, 'scripts', 'runtime-services.mjs'));
+    // Without a packaged build, the dev server keeps the tsx file URL --import.
     const uri = pathToFileURL(path.join(root, 'node_modules', 'tsx', 'dist', 'loader.mjs')).href;
-    for (const entry of ['services', 'server'])
-      assert.deepEqual(JSON.parse(await readFile(path.join(root, '.local', `${entry}-argv.json`), 'utf8')), ['--import', uri]);
+    assert.deepEqual(JSON.parse(await readFile(path.join(root, '.local', 'server-argv.json'), 'utf8')), ['--import', uri]);
     supervisor.send!({type: 'supervisor-stop'});
     assert.equal(await completed, 0, errors);
   } finally {

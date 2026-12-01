@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp, mkdir, writeFile, readFile, rm, copyFile, rename, lstat, chmod, open} from 'node:fs/promises';
+import {mkdtemp, mkdir, writeFile, readFile, rm, copyFile, rename, lstat, chmod, open, realpath} from 'node:fs/promises';
 import path from 'node:path';
 import {tmpdir} from 'node:os';
 import childProcess, {spawn} from 'node:child_process';
@@ -16,10 +16,13 @@ import {SERVICE_FILES, serviceFingerprint, createUpdateJob, updateUpdateJob, aba
   applyStagedUpdate, recoverPendingUpdate, atomicJSON, acquireHelperLock, readActiveUpdateJob, startUpdatedSupervisor} from '../scripts/update-core.mjs';
 
 const platform = process.platform === 'win32' ? 'win32-x64' : process.platform === 'darwin' ? 'darwin-arm64' : 'linux-x64';
+// The scratch parent must be the resolved real directory: macOS exposes its
+// per-user tmpdir under the /var -> /private/var link, while the updater's
+// staging, lock and supervisor identity checks refuse or canonicalize links.
 const temp = async () => {
-  const parent = process.platform === 'linux' ? '/tmp/opencode' : tmpdir();
+  const parent = tmpdir();
   await mkdir(parent, {recursive: true});
-  return mkdtemp(path.join(parent, 'ft-next-transaction-'));
+  return mkdtemp(path.join(await realpath(parent), 'ft-next-transaction-'));
 };
 async function file(root: string, name: string, content: string) {
   await mkdir(path.dirname(path.join(root, name)), {recursive: true});

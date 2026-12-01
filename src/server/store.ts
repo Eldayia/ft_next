@@ -1,17 +1,31 @@
-import {pool} from './db.js';
+import {transaction,learnerState,learnerStateIn,learnerStateRows,type Writer} from './db-local.js';
 import {seed,refresh,ensureSkillState} from '../core/engine.js';
 import {reconcileClocks} from '../core/sessions.js';
 import type {Attempt,LearnerState} from '../core/types.js';
+const saveState=(db:Writer,userId:string,state:LearnerState)=>db.run('INSERT INTO learner_state(user_id,data,updated_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET data=excluded.data,version=learner_state.version+1,updated_at=excluded.updated_at',userId,JSON.stringify(state),Date.now());
+// Une seule écriture à la fois (file de db-local) sous BEGIN IMMEDIATE ; `fn` peut attendre (disque, compilation) en gardant sa transaction.
 export async function mutate<T>(userId:string,fn:(state:LearnerState)=>T|Promise<T>):Promise<T>{
- const db=await pool.connect();try{await db.query('BEGIN');await db.query('SELECT pg_advisory_xact_lock(hashtext($1))',[userId]);const r=await db.query('SELECT data FROM learner_state WHERE user_id=$1 FOR UPDATE',[userId]);const state:LearnerState=r.rows[0]?.data??seed();ensureSkillState(state);reconcileClocks(state);const result=await fn(state);await db.query('INSERT INTO learner_state(user_id,data) VALUES($1,$2) ON CONFLICT(user_id) DO UPDATE SET data=excluded.data,version=learner_state.version+1,updated_at=now()',[userId,JSON.stringify(state)]);await db.query('COMMIT');return result;}catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
+  return transaction(async db=>{
+    const stored=learnerStateIn(db,userId);
+    const state=(stored===null?seed():stored) as LearnerState;
+    ensureSkillState(state);reconcileClocks(state);
+    const result=await fn(state);
+    saveState(db,userId,state);
+    return result;
+  });
 }
 export async function readState(userId:string){return mutate(userId,s=>{refresh(s);return s;});}
-// Lectures seules (simple SELECT, aucune écriture ni réconciliation d'horloge).
+// Lectures seules (connexion de lecture, aucune écriture ni réconciliation d'horloge) : données déjà validées.
 export async function peekAttempt(userId:string,attemptId:string):Promise<Attempt|undefined>{
- const r=await pool.query('SELECT data FROM learner_state WHERE user_id=$1',[userId]);
- return (r.rows[0]?.data?.attempts as Attempt[]|undefined)?.find(a=>a.id===attemptId);
+  const state=learnerState(userId) as LearnerState|null;
+  return (state?.attempts as Attempt[]|undefined)?.find(a=>a.id===attemptId);
 }
 export async function finishedAttemptKeys():Promise<Set<string>>{
- const r=await pool.query("SELECT l.user_id,a->>'id' AS attempt_id FROM learner_state l,jsonb_array_elements(CASE WHEN jsonb_typeof(l.data->'attempts')='array' THEN l.data->'attempts' ELSE '[]'::jsonb END) a WHERE a->>'status'='finished'");
- return new Set(r.rows.map(row=>`${row.user_id}/${row.attempt_id}`));
+  const keys=new Set<string>();
+  for(const {userId,data} of learnerStateRows()){
+    const attempts=(data as {attempts?:unknown}|null)?.attempts;
+    if(!Array.isArray(attempts))continue;
+    for(const a of attempts as Array<Partial<Attempt>|null>)if(a?.status==='finished'&&typeof a.id==='string')keys.add(`${userId}/${a.id}`);
+  }
+  return keys;
 }

@@ -1,5 +1,5 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
-import {runCode} from '../src/server/runner.js';import {exerciseById} from '../content/exercises.js';
+import {runCode,containerLifetime,runnerDeps} from '../src/server/runner.js';import {exerciseById} from '../content/exercises.js';
 import {forbiddenSymbols,definedLibcSymbols,judgeCase} from '../src/server/runner-plan.js';import type {Exercise,TestCase} from '../src/core/types.js';
 test('runner isolé : réussite, sortie erronée, erreur de compilation, timeout, fonction interdite',async()=>{
  const e=exerciseById('ft_putchar');assert.equal((await runCode(e,e.solution)).correct,true);
@@ -52,4 +52,32 @@ test('runner : un symbole de la libc défini par user.o est refusé',async()=>{
 test('runner-plan : alias de symboles et verdicts',()=>{
  assert.deepEqual(forbiddenSymbols('U __errno_location\nU __isoc23_fscanf\nU __ctype_b_loc\nU malloc@GLIBC_2.2.5\nU system\n',['errno','fscanf','isspace','malloc']),['system']);
  assert.equal(judgeCase(tc({}),{code:0,out:'',err:'e'}).passed,false);
+});
+test('durée de vie du conteneur : marge fixe + marge par cas, bornée',()=>{
+ assert.equal(containerLifetime(0),120);
+ assert.equal(containerLifetime(4),144);
+ assert.equal(containerLifetime(64),504);
+ assert.equal(containerLifetime(1000),600);
+});
+test('runner réel : aucun seccomp maison, durée de vie bornée, timeout --kill-after=3',async()=>{
+ const e=exerciseById('ft_putchar');
+ const real=runnerDeps.podman;const runs:string[][]=[];const execs:string[][]=[];
+ runnerDeps.podman=(args:string[],timeout?:number,stdin?:string)=>{
+  if(args[0]==='run')runs.push(args);if(args[0]==='exec')execs.push(args);
+  return real(args,timeout,stdin);
+ };
+ try{
+  const r=await runCode(e,e.solution);
+  assert.equal(r.correct,true);
+  const run=runs.at(-1)!;
+  assert.ok(!run.some(a=>/seccomp/i.test(a)),'un profil seccomp maison est encore passé au conteneur');
+  assert.ok(run.includes('--security-opt')&&run.includes('no-new-privileges'));
+  assert.equal(run.at(-2),'sleep');
+  assert.equal(run.at(-1),String(containerLifetime(e.testCases.length)));
+  const compile=execs.find(a=>a.includes('cc')&&a.includes('/work/user.o'))!;
+  assert.deepEqual(compile.slice(2,5),['timeout','--kill-after=3','12']);
+  const link=execs.find(a=>a.includes('cc')&&a.includes('/work/program'))!;
+  assert.deepEqual(link.slice(2,5),['timeout','--kill-after=3','12']);
+  assert.ok(execs.some(a=>a.includes('--signal=KILL')),'le SIGKILL par cas doit rester');
+ }finally{runnerDeps.podman=real;}
 });

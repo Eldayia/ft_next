@@ -10,10 +10,10 @@ import {examProfile,examProfiles} from '../../content/exam-profiles.js';
 import {lessons,lessonForSkills} from '../../content/lessons.js';
 import {refresh,color,unlocked,hardEligible,isDue,isWeak,progress,startAttempt,finishAttempt,event,choose,iso} from '../core/engine.js';
 import {runCode,sourceHash} from './runner.js';
-import {exportFile,importedState} from './backup.js';
+import {exportFile,importedState,replaceState} from './backup.js';
 import type {LearnerState,Attempt,Mode} from '../core/types.js';
 import {trackHandler} from './lifecycle.js';
-import {root} from './db.js';
+import {root} from './paths.js';
 import {resolveWorkspaceRoot,enableWorkspace,syncWorkspace,peekWorkspace,cleanupWorkspaces,confineDir,ctxPaths,persistMarker,hashText,userDirName,type WorkspaceCtx,type Marker} from './workspace.js';
 import {realDeps,loadEditorConfig,detectEditors,buildLaunch,launch,isEditorId,createRateLimiter,CONFIG_EXAMPLE} from './editor-launch.js';
 export const routes=Router();routes.use(requireUser);
@@ -46,7 +46,9 @@ routes.post('/attempts/:id/run',trackHandler(async(req,res)=>{
   a.running=true;return a;});
  await flushMarker(pending);
  try{const result=await runCode(exerciseById(a.exerciseId),a.code);result.sourceHash=sourceHash(a.code);const data=await mutate(req.user!.id,s=>{const current=attempt(s,a.id);current.running=false;current.runs.push(result);event(s,'code_run',{attemptId:a.id,runId:result.id,mode:a.mode,...(a.mode==='simulation'?{}:{correct:result.correct,category:result.category})});return publicAttempt(s,current);});res.json({attempt:data});
- }catch(e){await mutate(req.user!.id,s=>{attempt(s,a.id).running=false;});throw e;}
+ // Un échec du runner (erreur avec status, ex. 503) remonte au client ; la tentative
+ // n’a reçu ni Run ni preuve, et running est réinitialisé (aussi fait au démarrage).
+ }catch(e){await mutate(req.user!.id,s=>{attempt(s,a.id).running=false;}).catch(()=>{});throw e;}
 }));
 routes.post('/attempts/:id/finish',trackHandler(async(req,res)=>{
  let pending:PendingMarker;
@@ -194,7 +196,7 @@ routes.get('/export',trackHandler(async(req,res)=>{
 }));
 routes.post('/import',trackHandler(async(req,res)=>{
  const imported=importedState(req.body);
- await mutate(req.user!.id,s=>{for(const key of Object.keys(s))delete (s as any)[key];Object.assign(s,imported);});
+ await mutate(req.user!.id,s=>{replaceState(s,imported);});
  res.json({imported:true,attempts:imported.attempts.length});
 }));
 routes.post('/profile',trackHandler(async(req,res)=>{

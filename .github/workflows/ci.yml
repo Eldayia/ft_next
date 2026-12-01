@@ -43,12 +43,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y podman
           npx playwright install --with-deps chromium
-      - name: Start local services (PostgreSQL, runner image)
+      - name: Prepare local storage (fresh SQLite, no PostgreSQL)
         run: |
           podman info
-          npx tsx scripts/services.ts
+          node scripts/runtime-services.mjs
       - run: npm run build
-      - run: npm test
+      - run: npm run test:unit
+      - run: npm run test:services
       - run: npm run test:e2e
 
   # Windows and macOS (Apple Silicon) cover the build and explicit portable unit
@@ -95,6 +96,7 @@ jobs:
           tests/podman-target.test.ts
           tests/managed-install.test.ts
           tests/update-api.test.ts
+          tests/update-fingerprint-scheme.test.ts
           tests/update-network.test.ts
           tests/update-ui.test.ts
           tests/theme.test.ts

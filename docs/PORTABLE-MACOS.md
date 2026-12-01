@@ -9,7 +9,10 @@
 
 - macOS 12 ou plus récent, sur puce Apple (M1 ou ultérieure).
 - **Podman** installé (Podman Desktop, l'installateur officiel ou
-  `brew install podman`) avec une **machine Podman locale** déjà créée :
+  `brew install podman`) avec une **machine Podman locale** déjà créée —
+  requis seulement pour **compiler** (runner C) ou pour **migrer une
+  progression PostgreSQL héritée** ; le premier lancement hors compilation
+  fonctionne sans machine Podman :
 
   ```sh
   podman machine init
@@ -79,9 +82,11 @@ ne sont signés ou notarisés. Ne pas désactiver Gatekeeper globalement.
 
 Identiques à Linux : le superviseur démarre en arrière-plan, ouvre le navigateur
 (`open`), et s'arrête par **Quitter Ft_Next** ou
-`runtime/bin/node scripts/supervisor.mjs --stop`. Les erreurs de démarrage d'un
-lancement sans terminal sont affichées par une alerte macOS (`osascript`) et
-journalisées dans `.local/logs/`.
+`runtime/bin/node scripts/supervisor.mjs --stop`. L'image du runner est
+préparée à la première compilation, pas au démarrage ; sur une racine SQLite
+fraîche, l'arrêt n'appelle aucune commande Podman. Les erreurs de démarrage
+d'un lancement sans terminal sont affichées par une alerte macOS (`osascript`)
+et journalisées dans `.local/logs/`.
 
 Le runner monte le dossier d'exercice dans la machine Podman (partage de
 `$HOME` par défaut) en lecture seule ; la racine d'installation doit donc rester

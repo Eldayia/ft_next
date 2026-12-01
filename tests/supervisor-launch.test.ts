@@ -11,7 +11,8 @@ import {randomBytes} from 'node:crypto';
 import path from 'node:path';
 const supervisorModule = await import(new URL('../scripts/supervisor.mjs', import.meta.url).href);
 const {runSupervisor, shouldDetach, launchDetachedSupervisor, stopSupervisor, defaultStopDatabase, defaultNotify,
-  findLiveInstance, readSupervisorState, supervisorStatePath, LaunchError, verifySupervisorProcess, runStopCommand} = supervisorModule;
+  findLiveInstance, readSupervisorState, supervisorStatePath, LaunchError, verifySupervisorProcess, runStopCommand,
+  buildSupervisorArguments} = supervisorModule;
 
 const temporary = async () => mkdtemp(path.join(tmpdir(), 'ft-next-launch-'));
 const freePort = () => new Promise<number>((resolve, reject) => {
@@ -42,7 +43,7 @@ async function foregroundFixture(options: {stopDatabase: () => Promise<void>}) {
   await writeFile(script, FAKE_SERVER);
   const run = runSupervisor({
     detach: false, installRoot: root, env: {...process.env, FT_NEXT_PORT: String(port), FT_NEXT_NO_BROWSER: '1'},
-    probePodman: () => ({argsPrefix: []}), prepareServices: async () => {}, openBrowser: () => {},
+    prepareServices: async () => {}, openBrowser: () => {},
     stopDatabase: options.stopDatabase,
     spawnServer: ({node, installRoot, env}: any) => spawn(node, [script], {cwd: installRoot, env, stdio: ['ignore', 'inherit', 'inherit', 'ipc']}),
   });
@@ -96,9 +97,168 @@ test('a failing PostgreSQL stop is non-blocking', async () => {
   } finally { await rm(root, {recursive: true, force: true}); }
 });
 
-test('defaultStopDatabase uses podman stop only, and only for the container labelled with this installation', async () => {
+test('supervisor arguments: services always execute runtime-services.mjs directly; the server prefers the packaged build and keeps a tsx fallback', () => {
+  // Storage preparation is plain MJS: a native script path, no loader, on every platform.
+  assert.deepEqual(buildSupervisorArguments(String.raw`C:\Ft Next été`, 'services', 'win32'),
+    [String.raw`C:\Ft Next été\scripts\runtime-services.mjs`]);
+  assert.deepEqual(buildSupervisorArguments('/ft next été', 'services', 'linux'),
+    ['/ft next été/scripts/runtime-services.mjs']);
+  // A packaged release runs its build directly with Node, no tsx involved.
+  assert.deepEqual(buildSupervisorArguments('/ft next été', 'server', 'linux', () => true),
+    ['/ft next été/dist/server/index.js']);
+  assert.deepEqual(buildSupervisorArguments(String.raw`C:\Ft Next été`, 'server', 'win32', () => true),
+    [String.raw`C:\Ft Next été\dist\server\index.js`]);
+  // Development fallback keeps the file URL --import encoding on Windows.
+  const expected = 'file:///C:/Ft%20Next%20%C3%A9t%C3%A9/node_modules/tsx/dist/loader.mjs';
+  assert.deepEqual(buildSupervisorArguments(String.raw`C:\Ft Next été`, 'server', 'win32', () => false),
+    ['--import', expected, String.raw`C:\Ft Next été\src\server\index.ts`]);
+  assert.deepEqual(buildSupervisorArguments('/ft next été', 'server', 'linux', () => false),
+    ['--import', 'file:///ft%20next%20%C3%A9t%C3%A9/node_modules/tsx/dist/loader.mjs', '/ft next été/src/server/index.ts']);
+  assert.throws(() => buildSupervisorArguments('/x', 'other'), /INVALID_SUPERVISOR_ENTRY/);
+});
+
+// A fresh root must boot with the real services entry and a PATH whose podman
+// records any invocation and fails: nothing may call Podman before the first
+// compilation.
+test('a fresh root boots through the real runtime-services without ever invoking Podman', {timeout: 60_000}, async () => {
+  const root = await temporary(), port = await freePort();
+  const {bin, log: podmanLog} = await recordingPodman(root);
+  await copyStorageChain(root);
+  const script = path.join(root, 'fake-server.mjs');
+  await writeFile(script, FAKE_SERVER);
+  const run = runSupervisor({
+    detach: false, installRoot: root,
+    env: {...process.env, FT_NEXT_PORT: String(port), FT_NEXT_NO_BROWSER: '1', PATH: `${bin}${path.delimiter}${process.env.PATH}`},
+    openBrowser: () => {},
+    spawnServer: ({node, installRoot, env}: any) => spawn(node, [script], {cwd: installRoot, env, stdio: ['ignore', 'inherit', 'inherit', 'ipc']}),
+  });
+  run.catch(() => {});
+  try {
+    assert.ok(await until(() => readSupervisorState(root) !== null), 'the supervisor did not boot without Podman');
+    assert.equal(statSync(path.join(root, '.local')).mode & 0o777, 0o700, 'runtime-services must create .local 0700');
+    assert.equal((await fetch(`http://127.0.0.1:${port}/quit`)).status, 200);
+    await run;
+    assert.equal(existsSync(podmanLog), false, 'Podman was invoked during a fresh boot');
+  } finally { await rm(root, {recursive: true, force: true}); }
+});
+
+// Quitting a fresh SQLite-only root must make zero Podman calls: the default
+// stop path gates on legacy fingerprints, not on a probing attempt.
+test('quitting a fresh SQLite-only root makes zero Podman calls', {timeout: 60_000}, async () => {
+  const root = await temporary(), port = await freePort();
+  const {bin, log: podmanLog} = await recordingPodman(root);
+  const script = path.join(root, 'fake-server.mjs');
+  await writeFile(script, FAKE_SERVER);
+  const run = runSupervisor({
+    detach: false, installRoot: root,
+    env: {...process.env, FT_NEXT_PORT: String(port), FT_NEXT_NO_BROWSER: '1', PATH: `${bin}${path.delimiter}${process.env.PATH}`},
+    openBrowser: () => {}, prepareServices: async () => {},
+    spawnServer: ({node, installRoot, env}: any) => spawn(node, [script], {cwd: installRoot, env, stdio: ['ignore', 'inherit', 'inherit', 'ipc']}),
+  });
+  run.catch(() => {});
+  try {
+    assert.ok(await until(() => readSupervisorState(root) !== null));
+    // An explicit user quit takes the default stopDatabase path.
+    assert.equal((await fetch(`http://127.0.0.1:${port}/quit`)).status, 200);
+    await run;
+    assert.equal(existsSync(podmanLog), false, 'Podman was invoked while quitting a fresh root');
+  } finally { await rm(root, {recursive: true, force: true}); }
+});
+
+// The real storage seam against the real migration module: a fresh root
+// prepares SQLite-free storage with zero Podman calls; a legacy fingerprint
+// triggers the safe migration, which is blocking when the old database cannot
+// be read. Nothing is ever created or overwritten on failure.
+test('runtime-services: fresh root exits 0 without Podman; a legacy fingerprint blocks the boot until migration succeeds', {timeout: 60_000}, async () => {
   const root = await temporary();
   try {
+    const {bin, log: podmanLog} = await recordingPodman(root);
+    await copyStorageChain(root);
+    const env = () => ({...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`});
+    const run = () => spawnSync(process.execPath, [path.join(root, 'scripts', 'runtime-services.mjs')],
+      {cwd: root, encoding: 'utf8', env: env()});
+    // Fresh root: success, and not a single Podman invocation.
+    assert.equal(run().status, 0);
+    assert.equal(existsSync(podmanLog), false, 'Podman was invoked on a fresh root');
+    // Legacy fingerprint without a SQLite database: the migration runs, the
+    // fake podman refuses, the boot is blocked and no data is created.
+    await mkdir(path.join(root, '.local'), {recursive: true});
+    await writeFile(path.join(root, '.local', 'db.json'), '{"password":"legacy"}');
+    const blocked = run();
+    assert.notEqual(blocked.status, 0, 'a failed migration must block the boot');
+    assert.match(blocked.stderr, /LEGACY_POSTGRES_UNAVAILABLE/);
+    assert.equal(existsSync(path.join(root, '.local', 'ft-next.db')), false, 'no SQLite file may appear on failure');
+    assert.ok(existsSync(podmanLog), 'the migration must have attempted the legacy container');
+    // Once SQLite exists it is the source of truth: no new Podman attempt.
+    await rm(podmanLog, {force: true});
+    await writeFile(path.join(root, '.local', 'ft-next.db'), '');
+    assert.equal(run().status, 0);
+    assert.equal(existsSync(podmanLog), false, 'SQLite present means no Podman call');
+  } finally { await rm(root, {recursive: true, force: true}); }
+});
+
+// mkdir's mode only applies at creation: a pre-existing, more permissive .local
+// inherited from an older installation must be tightened by runtime-services.
+test('runtime-services tightens a pre-existing owned .local to 0700', {skip: process.platform === 'win32', timeout: 30_000}, async () => {
+  const root = await temporary();
+  try {
+    await copyStorageChain(root);
+    await mkdir(path.join(root, '.local'), {recursive: true});
+    chmodSync(path.join(root, '.local'), 0o755);
+    const {bin, log: podmanLog} = await recordingPodman(root);
+    const result = spawnSync(process.execPath, [path.join(root, 'scripts', 'runtime-services.mjs')],
+      {cwd: root, encoding: 'utf8', env: {...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`}});
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(statSync(path.join(root, '.local')).mode & 0o777, 0o700, 'a pre-existing owned .local must be tightened to 0700');
+    assert.equal(existsSync(podmanLog), false, 'a fresh root never invokes Podman');
+  } finally { await rm(root, {recursive: true, force: true}); }
+});
+
+// The packaged build runs directly with Node: no node_modules and no src/ are
+// present, so a tsx fallback would fail to boot at all.
+const DIST_SERVER = `
+import http from 'node:http';
+import {writeFileSync} from 'node:fs';
+writeFileSync(process.env.DIST_ARGV_FILE, JSON.stringify({execArgv: process.execArgv, argv: process.argv}));
+const s = http.createServer((req, res) => {
+  if (req.url === '/quit') { res.end('ok'); process.send({type: 'quit-request'}); return; }
+  res.setHeader('Content-Type', 'application/json');
+  res.end(JSON.stringify({app: 'Ft_Next', status: 'ok', instanceId: process.env.FT_NEXT_INSTANCE_ID}));
+});
+s.listen(Number(process.env.FT_NEXT_PORT), '127.0.0.1');
+process.on('message', m => { if (m?.type === 'shutdown') { s.closeAllConnections(); s.close(() => process.exit(0)); } });`;
+test('the packaged build boots directly with Node: no tsx, no src fallback', {timeout: 60_000}, async () => {
+  const root = await temporary(), port = await freePort();
+  const distServer = path.join(root, 'dist', 'server', 'index.js');
+  await mkdir(path.dirname(distServer), {recursive: true});
+  await writeFile(distServer, DIST_SERVER);
+  const argvFile = path.join(root, 'dist-argv.json');
+  const run = runSupervisor({
+    detach: false, installRoot: root,
+    env: {...process.env, FT_NEXT_PORT: String(port), FT_NEXT_NO_BROWSER: '1', DIST_ARGV_FILE: argvFile},
+    openBrowser: () => {}, prepareServices: async () => {},
+  });
+  run.catch(() => {});
+  try {
+    assert.ok(await until(() => readSupervisorState(root) !== null), 'the packaged build did not boot directly');
+    const recorded = JSON.parse(readFileSync(argvFile, 'utf8'));
+    assert.deepEqual(recorded.execArgv, [], 'the build must run without --import');
+    assert.equal(recorded.argv.at(-1), distServer);
+    assert.equal((await fetch(`http://127.0.0.1:${port}/quit`)).status, 200);
+    await run;
+  } finally { await rm(root, {recursive: true, force: true}); }
+});
+
+test('defaultStopDatabase makes zero Podman calls on a fresh root, stops podman-only and only for the container labelled with this installation', async () => {
+  const root = await temporary();
+  try {
+    // Fresh SQLite-only root: nothing to stop, and not a single Podman call.
+    const fresh: string[][] = [];
+    assert.equal(await defaultStopDatabase({installRoot: root, run: (args: string[]) => { fresh.push(args); return {status: 0, stdout: ''}; }}), false);
+    assert.deepEqual(fresh, [], 'a fresh root must not invoke Podman at quit');
+    // Legacy fingerprint: inspect + stop, labelled with this installation only.
+    await mkdir(path.join(root, '.local'), {recursive: true});
+    await writeFile(path.join(root, '.local', 'db.json'), '{"password":"legacy"}');
     const calls: string[][] = [];
     const make = (label: string, stopStatus = 0) => (args: string[]) => {
       calls.push(args);
@@ -112,6 +272,16 @@ test('defaultStopDatabase uses podman stop only, and only for the container labe
     assert.deepEqual(calls[1], ['stop', '-t', '10', 'ft-next-db']);
     await assert.rejects(defaultStopDatabase({installRoot: root, run: make(root, 1)}), /DATABASE_STOP_FAILED/);
     assert.equal(await defaultStopDatabase({installRoot: root, run: () => ({status: 125, stdout: ''})}), false);
+    // A migration marker alone still gates the legacy stop path (the old
+    // container may still be around after PostgreSQL -> SQLite migration).
+    await rm(path.join(root, '.local', 'db.json'));
+    for (const marker of ['db.json.migrated', 'migrated-from-postgres.json']) {
+      await writeFile(path.join(root, '.local', marker), '{}');
+      calls.length = 0;
+      assert.equal(await defaultStopDatabase({installRoot: root, run: make(root)}), true, marker);
+      assert.deepEqual(calls.map(call => call[0]), ['inspect', 'stop'], marker);
+      await rm(path.join(root, '.local', marker));
+    }
   } finally { await rm(root, {recursive: true, force: true}); }
 });
 
@@ -160,6 +330,22 @@ async function launcherFixture(mode = 'ok') {
 }
 const spawnedPids = (root: string) => existsSync(path.join(root, 'spawns.log'))
   ? readFileSync(path.join(root, 'spawns.log'), 'utf8').trim().split('\n').filter(Boolean) : [];
+// The real storage chain, relocated: runtime-services imports the real
+// migration module (and its own imports) from its own directory.
+async function copyStorageChain(root: string) {
+  await mkdir(path.join(root, 'scripts'), {recursive: true});
+  for (const name of ['runtime-services.mjs', 'migrate-postgres.mjs', 'sqlite-schema.mjs', 'podman-target.mjs'])
+    copyFileSync(new URL(`../scripts/${name}`, import.meta.url), path.join(root, 'scripts', name));
+}
+// A PATH-first podman that records any invocation and fails: nothing may call it.
+async function recordingPodman(root: string) {
+  const bin = path.join(root, 'bin');
+  await mkdir(bin, {recursive: true});
+  const log = path.join(root, 'podman.log');
+  await writeFile(path.join(bin, 'podman'), `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(log)}\nexit 99\n`);
+  chmodSync(path.join(bin, 'podman'), 0o755);
+  return {bin, log};
+}
 async function cleanup(root: string) {
   const pid = (() => { try { return JSON.parse(readFileSync(path.join(root, '.local', 'supervisor.lock', 'owner.json'), 'utf8')).pid; } catch { return 0; } })();
   if (pid) try { process.kill(pid, 'SIGTERM'); } catch {}
@@ -446,7 +632,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 const root = process.env.DRIVER_ROOT, mark = name => writeFileSync(root + '/' + name, '1');
 await runSupervisorForeground({
   installRoot: root, env: {...process.env, FT_NEXT_NO_BROWSER: '1'},
-  probePodman: () => ({argsPrefix: []}), openBrowser: () => {},
+  openBrowser: () => {},
   prepareServices: async () => { mark('preparing'); await delay(Number(process.env.DRIVER_PREPARE_MS ?? 0)); },
   stopDatabase: async () => mark('db-stopped'),
   spawnServer: ({node, installRoot, env}) => { mark('spawned'); return spawn(node, [root + '/fake-server.mjs'], {cwd: installRoot, env, stdio: ['ignore', 'inherit', 'inherit', 'ipc']}); },
@@ -522,27 +708,22 @@ test('launch-desktop.cmd calls launch.cmd, falls back to --open, then shows a Me
   assert.doesNotMatch(script, /EnableDelayedExpansion|%\*/i);
 });
 
-test('POST /api/app/quit is 404 outside a supervised launch and 202 + quit-request under a supervisor', {timeout: 60_000}, async t => {
-  const {password: dbPassword} = JSON.parse(readFileSync(path.resolve(import.meta.dirname, '../.local/db.json'), 'utf8'));
-  const probe = new (await import('pg')).default.Client({host: '127.0.0.1', port: 54330, user: 'next', database: 'next', password: dbPassword});
-  try { await probe.connect(); await probe.end(); }
-  catch (error: any) { t.skip(`PostgreSQL de test inaccessible (${error.message})`); return; }
+test('POST /api/app/quit is 404 outside a supervised launch and 202 + quit-request under a supervisor', {timeout: 60_000}, async () => {
   const {startTestServer} = await import('./test-server.js');
   const plain = await startTestServer();
   try {
     const response = await fetch(`${plain.base}/api/app/quit`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
     assert.equal(response.status, 404);
   } finally { await plain.close(); }
-  const {default: pg} = await import('pg');
+  // Sous superviseur : 202 + quit-request, avec les mêmes garde-fous Host/Origin/JSON.
+  // Base SQLite jetable (FT_NEXT_DB_PATH) : jamais le vrai .local ni PostgreSQL.
   const root = path.resolve(import.meta.dirname, '..');
-  const {password} = JSON.parse(readFileSync(path.join(root, '.local/db.json'), 'utf8'));
-  const database = 'ft_next_test_' + randomBytes(12).toString('hex');
-  const admin = new pg.Client({host: '127.0.0.1', port: 54330, user: 'next', database: 'next', password});
-  await admin.connect(); await admin.query(`CREATE DATABASE "${database}"`);
+  const scratch = await mkdtemp(path.join(tmpdir(), 'ft-next-quit-'));
   const port = await freePort();
   const child = fork(path.join(root, 'src/server/index.ts'), [], {
     cwd: root, execArgv: ['--import', 'tsx'], stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-    env: {...process.env, NEXT_TEST_DATABASE: database, FT_NEXT_PORT: String(port), FT_NEXT_MANAGED_LAUNCH: '1', FT_NEXT_INSTANCE_ID: 'quit-test'},
+    env: {...process.env, FT_NEXT_DB_PATH: path.join(scratch, 'quit-test.db'), FT_NEXT_WORKSPACE_DIR: path.join(scratch, 'rendu'),
+      FT_NEXT_EDITOR_CONFIG: path.join(scratch, 'editor.json'), FT_NEXT_PORT: String(port), FT_NEXT_MANAGED_LAUNCH: '1', FT_NEXT_INSTANCE_ID: 'quit-test'},
   });
   try {
     const messages: any[] = [];
@@ -559,6 +740,6 @@ test('POST /api/app/quit is 404 outside a supervised launch and 202 + quit-reque
     assert.ok(await until(() => messages.some(message => message.type === 'quit-request')), 'no quit-request');
   } finally {
     child.kill('SIGKILL'); await delay(200);
-    await admin.query(`DROP DATABASE "${database}"`).catch(() => {}); await admin.end();
+    await rm(scratch, {recursive: true, force: true});
   }
 });

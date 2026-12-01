@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {readMetadata} from './assemble-release.mjs';
 import {extractPortable} from './portable-archive.mjs';
+import {COMPILED_RUNTIME_FILES} from './update-bundle.mjs';
 
 export {extractPortable};
 
@@ -15,6 +16,49 @@ function check(condition, message) {
   if (!condition) throw new Error(message);
 }
 const powershell = () => path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+// Evaluated by the payload's own Node with an empty PATH and no loader. Node's
+// parser lists the bundle's imports without running it: the supervisor must
+// start dist/server/index.js directly, and every imported package must resolve
+// inside the payload. The legacy tsx loader is shipped for the old updater only.
+const COMPILED_SERVER_PROBE = [
+  'import assert from "node:assert/strict";',
+  'import {existsSync, readFileSync, realpathSync} from "node:fs";',
+  'import {SourceTextModule} from "node:vm";',
+  'import path from "node:path";',
+  'import {fileURLToPath, pathToFileURL} from "node:url";',
+  'import {buildSupervisorArguments} from "./scripts/supervisor.mjs";',
+  'const root = process.cwd(), entry = path.join(root, "dist", "server", "index.js");',
+  'const argumentsFor = name => buildSupervisorArguments(root, name);',
+  'assert.deepEqual(argumentsFor("server"), [entry], "supervisor must start dist/server/index.js directly");',
+  'assert.ok(!argumentsFor("services").some(argument => /tsx|--import/.test(argument)), "services must not load the legacy tsx loader");',
+  'const bundle = pathToFileURL(entry).href, inside = pathToFileURL(realpathSync(root) + path.sep).href;',
+  'const module = new SourceTextModule(readFileSync(entry, "utf8"), {identifier: bundle});',
+  'const externals = [...new Set(module.dependencySpecifiers.filter(specifier => !specifier.startsWith("node:")))];',
+  'assert.ok(externals.length > 0, "compiled server imports no external package");',
+  'for (const specifier of externals) {',
+  '  assert.ok(!/^(?:tsx|esbuild|@esbuild\\/)/.test(specifier), `compiled server depends on the legacy loader: ${specifier}`);',
+  '  const resolved = specifier.startsWith(".") ? new URL(specifier, bundle).href : import.meta.resolve(specifier);',
+  '  const location = fileURLToPath(resolved);',
+  '  assert.ok(existsSync(location), `${specifier} is missing from the payload: ${resolved}`);',
+  '  assert.ok(pathToFileURL(realpathSync(location)).href.startsWith(inside), `${specifier} resolves outside the payload: ${resolved}`);',
+  '}',
+  'console.log(JSON.stringify({compiledServer: entry, supervisorArguments: {server: argumentsFor("server"), services: argumentsFor("services")}, externals, path: process.env.PATH}));',
+].join('\n');
+export async function verifyCompiledRuntime({payload, node, env}) {
+  const file = relative => path.join(payload, ...relative.split('/'));
+  // The legacy loader and driver remain for the old updater; the compiled runtime is new.
+  for (const name of ['node_modules/tsx/dist/loader.mjs', 'node_modules/tsx/package.json', 'node_modules/pg/package.json',
+    ...COMPILED_RUNTIME_FILES])
+    await access(file(name));
+  const entry = file('dist/server/index.js');
+  const stat = await lstat(entry);
+  check(stat.isFile() && !stat.isSymbolicLink() && stat.size > 0, 'Compiled server bundle missing or empty');
+  const result = await exec(node, ['--experimental-vm-modules', '--input-type=module', '--eval', COMPILED_SERVER_PROBE], {
+    cwd: payload, env, timeout: 60_000, maxBuffer: 4 * 1024 ** 2,
+  });
+  process.stdout.write(result.stdout);
+  return JSON.parse(result.stdout);
+}
 export function windowsSetupArguments({target, logFile}) {
   check(typeof target === 'string' && path.isAbsolute(target) &&
     typeof logFile === 'string' && path.isAbsolute(logFile), 'Absolute setup target and log file required');
@@ -25,7 +69,7 @@ export function windowsSetupArguments({target, logFile}) {
 }
 
 async function assertExcluded(payload, installed = false) {
-  for (const relative of [...(installed ? [] : ['.local']), '.git', '.github', '.npmrc', '.env', 'tests', 'release', 'scripts/package-linux.mjs', 'scripts/package-windows.mjs', 'scripts/package-macos.mjs']) {
+  for (const relative of [...(installed ? [] : ['.local']), '.git', '.github', '.npmrc', '.env', 'tests', 'release', 'scripts/package-linux.mjs', 'scripts/package-windows.mjs', 'scripts/package-macos.mjs', 'scripts/build-server.mjs']) {
     await lstat(path.join(payload, relative)).then(() => { throw new Error(`Excluded source shipped: ${relative}`); }, error => {
       if (error.code !== 'ENOENT') throw error;
     });
@@ -98,11 +142,15 @@ export async function smokePayload({payload, meta, work, installed = false, bund
     ...(bundle ? [] : ['install.sh', 'Install-Ft_Next.cmd', 'Install-Ft_Next.ps1', 'scripts/install-managed.mjs', 'bootstrap.mjs']),
     'scripts/update-bundle.mjs', 'scripts/update-core.mjs',
     'scripts/update-helper.mjs', 'scripts/supervisor.mjs', 'scripts/podman-target.mjs',
+    ...COMPILED_RUNTIME_FILES,
   ])
     await access(path.join(payload, name));
   const node = path.join(payload, 'runtime', ...(meta.platform === 'win32-x64' ? ['node.exe'] : ['bin', 'node']));
+  // The packaged runtime first: the supervisor starts the compiled server directly.
+  await verifyCompiledRuntime({payload, node, env: await isolatedEnvironment(path.join(work, 'compiled environment'), true)});
   // No launchers, server, services or application-local state are touched.
-  // A completely empty PATH proves imports use this payload's Node and tsx.
+  // A completely empty PATH proves imports use this payload's Node and tsx, which
+  // the old updater still requires and the compiled runtime never loads.
   const probe = [
     'import assert from "node:assert/strict";',
     'import {readFileSync} from "node:fs";',

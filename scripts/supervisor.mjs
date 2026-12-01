@@ -6,7 +6,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {acquireInstallationProcessLock, abandonUpdateJob, assertJobId, atomicJSON, prepareUpdateHandoff, cancelUpdateHandoff, readUpdateJob} from './update-core.mjs';
-import {podmanArgs, resolvePodmanTarget} from './podman-target.mjs';
+import {podmanArgs, resolvePodmanTarget, usesPodmanMachine} from './podman-target.mjs';
 
 // Persistent resource name: never rename it (see scripts/services.ts).
 const DATABASE_CONTAINER = 'ft-next-db';
@@ -142,19 +142,25 @@ export function createUpdateCoordinator({
     get handedOff() { return handedOff; }, dispose() { clearTimeout(timer); }, handoff: undefined};
   return coordinator;
 }
-export function buildSupervisorArguments(installRoot, entry, platform = process.platform) {
+export function buildSupervisorArguments(installRoot, entry, platform = process.platform, distExists = file => existsSync(file)) {
   if (!['services', 'server'].includes(entry)) throw new Error('INVALID_SUPERVISOR_ENTRY');
   const paths = platform === 'win32' ? path.win32 : path.posix;
+  // Storage preparation is plain MJS: always executed directly, no loader.
+  if (entry === 'services') return [paths.join(installRoot, 'scripts', 'runtime-services.mjs')];
+  // A packaged release runs its build directly; dev keeps the tsx fallback.
+  const built = paths.join(installRoot, 'dist', 'server', 'index.js');
+  if (distExists(built)) return [built];
   const tsx = paths.join(installRoot, 'node_modules', 'tsx', 'dist', 'loader.mjs');
-  const script = entry === 'services' ? paths.join(installRoot, 'scripts', 'services.ts')
-    : paths.join(installRoot, 'src', 'server', 'index.ts');
+  const script = paths.join(installRoot, 'src', 'server', 'index.ts');
   // Node interprets --import as a module specifier, not a native filesystem
   // argument. In particular C:\... is an unsupported "c:" URL scheme.
   return ['--import', pathToFileURL(tsx, {windows: platform === 'win32'}).href, script];
 }
 function defaultPrepareServices({node, args, installRoot, env}) {
+  // Storage preparation only (no more PostgreSQL wait or image build), but a
+  // one-time legacy migration may legitimately take minutes.
   const result = spawnSync(node, args, {
-    cwd: installRoot, env, encoding: 'utf8', stdio: 'inherit', timeout: 180_000, windowsHide: true,
+    cwd: installRoot, env, encoding: 'utf8', stdio: 'inherit', timeout: 300_000, windowsHide: true,
   });
   if (result.error || result.status !== 0) throw new Error('SERVICES_START_FAILED');
 }
@@ -168,7 +174,7 @@ export async function runSupervisorForeground({
   env = process.env, openBrowser = openSupervisorBrowser,
   // Module-level injection for tests/integrators, never selected by an HTTP
   // request or environment-provided command/path.
-  probePodman = resolvePodmanTarget, prepareServices = defaultPrepareServices, spawnServer = defaultSpawnServer,
+  prepareServices = defaultPrepareServices, spawnServer = defaultSpawnServer,
   resumeServices = false, stopDatabase = defaultStopDatabase,
 } = {}) {
   installRoot = path.resolve(installRoot);
@@ -198,13 +204,12 @@ export async function runSupervisorForeground({
   try {
     await assertPortAvailable(port);
     if (stopping) return;
-    const target = await probePodman({env});
-    if (stopping) return;
+    // No Podman probe on boot: the runner target is validated lazily by the
+    // server child at the first compilation, and a machine without Podman
+    // never blocks the rest of the application.
     const instanceId = INSTANCE_ID.test(env.FT_NEXT_EXPECTED_INSTANCE ?? '')
       ? env.FT_NEXT_EXPECTED_INSTANCE : randomBytes(24).toString('hex');
     const childEnv = {...env, FT_NEXT_PORT: String(port), FT_NEXT_INSTANCE_ID: instanceId, FT_NEXT_MANAGED_LAUNCH: '1'};
-    delete childEnv.FT_NEXT_PODMAN_CONNECTION;
-    if (target.connection) childEnv.FT_NEXT_PODMAN_CONNECTION = target.connection;
     childEnvForStop = childEnv;
     const tsx = path.join(installRoot, 'node_modules', 'tsx', 'dist', 'loader.mjs');
     if (env.FT_NEXT_UPDATE_JOB_ID) {
@@ -276,7 +281,7 @@ export async function runSupervisorForeground({
   if (restartOld) {
     const nextEnv = {...env, FT_NEXT_NO_BROWSER: '1'};
     delete nextEnv.FT_NEXT_UPDATE_JOB_ID; delete nextEnv.FT_NEXT_EXPECTED_INSTANCE;
-    return runSupervisorForeground({installRoot, env: nextEnv, openBrowser, probePodman, prepareServices, spawnServer, resumeServices: true, stopDatabase});
+    return runSupervisorForeground({installRoot, env: nextEnv, openBrowser, prepareServices, spawnServer, resumeServices: true, stopDatabase});
   }
 }
 export function supervisorStatePath(installRoot) { return path.join(installRoot, '.local', 'supervisor.json'); }
@@ -350,8 +355,22 @@ function sameInstallation(left, right) {
 }
 // podman stop only: the container, its volume and the data are never removed.
 // The container is stopped only when it is labelled with this installation.
+// A fresh SQLite-only root carries none of the legacy fingerprints: stopping
+// makes zero Podman calls there.
+const LEGACY_FINGERPRINTS = ['db.json', 'db.json.migrated', 'migrated-from-postgres.json'];
 export async function defaultStopDatabase({installRoot, env = process.env, run} = {}) {
-  run ??= args => spawnSync('podman', podmanArgs(args, env), {encoding: 'utf8', timeout: 45_000, windowsHide: true});
+  const local = path.join(path.resolve(String(installRoot)), '.local');
+  if (!LEGACY_FINGERPRINTS.some(name => existsSync(path.join(local, name)))) return false;
+  // Windows/macOS drive a local VM through a connection that must be proven
+  // local: resolve and validate it on demand instead of failing on a missing
+  // environment value.
+  const podmanEnv = {...env};
+  if (usesPodmanMachine() && !podmanEnv.FT_NEXT_PODMAN_CONNECTION) {
+    const target = resolvePodmanTarget({env: podmanEnv});
+    if (target.connection) podmanEnv.FT_NEXT_PODMAN_CONNECTION = target.connection;
+    else delete podmanEnv.FT_NEXT_PODMAN_CONNECTION;
+  }
+  run ??= args => spawnSync('podman', podmanArgs(args, podmanEnv), {encoding: 'utf8', timeout: 45_000, windowsHide: true});
   const owner = run(['inspect', '--format', '{{index .Config.Labels "app.ft_next"}}', DATABASE_CONTAINER]);
   if (owner.error || owner.status !== 0) return false;
   const label = String(owner.stdout ?? '').trim();

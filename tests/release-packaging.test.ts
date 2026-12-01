@@ -20,11 +20,13 @@ const kernel = [
   'bootstrap.mjs', 'scripts/update-bundle.mjs', 'scripts/update-core.mjs',
   'scripts/update-helper.mjs', 'scripts/supervisor.mjs', 'scripts/podman-target.mjs',
 ];
+// The compiled production runtime ships beside the legacy sources in every release.
+const compiledRuntime = ['dist/server/index.js', 'scripts/runtime-services.mjs', 'scripts/migrate-postgres.mjs', 'scripts/sqlite-schema.mjs'];
 const application = [
   ...requiredApplicationFiles('linux-x64').filter(name => name.startsWith('src/') || name.startsWith('content/')),
   'src/server/index.ts', 'src/server/db.ts', 'content/exercises.ts', 'public/icon.svg', 'dist/index.html',
   'scripts/services.ts', 'scripts/path-identity.ts', 'scripts/Containerfile.runner',
-  'scripts/seccomp-runner.json',
+  'scripts/seccomp-runner.json', ...compiledRuntime,
   'package-lock.json', 'vite.config.ts', 'index.html', 'launch.sh', 'launch-desktop.sh', 'launch.cmd', 'launch-desktop.cmd',
 ];
 const optional = [
@@ -85,8 +87,9 @@ test('le staging exige le noyau entier dès sa présence et copie les installate
   t.after(() => rm(temp, { recursive: true, force: true }));
   const { source, stage } = await fixture(temp, 'linux-x64');
   await assertCompleteStage(stage);
-  for (const name of [...kernel, ...optional])
+  for (const name of [...kernel, ...compiledRuntime.filter(name => name.startsWith('scripts/')), ...optional])
     assert.equal(await readFile(path.join(stage, name), 'utf8'), `fixture:${name}\n`);
+  assert.equal(await readFile(path.join(stage, 'dist/server/index.js'), 'utf8'), 'fixture:dist/server/index.js\n');
   const installer = await lstat(path.join(stage, 'install.sh'));
   assert.equal(installer.isFile(), true);
   if (process.platform !== 'win32')
@@ -148,6 +151,116 @@ test('le staging et le contrôle des arbres refusent aussi un lien à la racine 
     await assert.rejects(lstat(stage), { code: 'ENOENT' });
     await assert.rejects(assertNoSymlinks(path.join(linkedSource, 'src/server')), /Lien interdit dans un ancêtre source/);
   }
+});
+
+test('le staging exige les scripts MJS du runtime compilé et le contrôle du paquet le serveur compilé', async t => {
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'ft next compiled runtime staging '));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const { source, stage } = await fixture(temp, 'linux-x64');
+  await rm(path.join(source, 'scripts/migrate-postgres.mjs'));
+  await assert.rejects(stageApplication(source, path.join(temp, 'missing runtime script')), { code: 'ENOENT' });
+  for (const name of compiledRuntime) {
+    await rm(path.join(stage, name));
+    await assert.rejects(assertCompleteStage(stage), { code: 'ENOENT' });
+    await files(stage, [name]);
+  }
+  // A directory where the bundle is expected is not a server.
+  await rm(path.join(stage, 'dist/server/index.js'));
+  await mkdir(path.join(stage, 'dist/server/index.js'));
+  await assert.rejects(assertCompleteStage(stage), /Paquet portable incomplet : dist\/server\/index\.js/);
+});
+
+test('build-server : bundle ESM relocalisable, paquets npm et scripts MJS externes, sans chargeur legacy, idempotent', async t => {
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'ft next build server '));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const { buildServer, SERVER_ENTRY, SERVER_BUNDLE } = await import(new URL('../scripts/build-server.mjs', import.meta.url).href);
+  assert.equal(SERVER_BUNDLE, 'dist/server/index.js');
+  assert.equal(SERVER_ENTRY, 'src/server/index.ts');
+  // The contract output lives two levels under the repository, like src/server,
+  // so import.meta.dirname (../..) still names the installation root.
+  const outfile = path.join(repo, SERVER_BUNDLE);
+  const result = await buildServer({ repo });
+  assert.equal(result.outfile, outfile);
+  assert.ok(result.bytes > 0);
+  const text = await readFile(outfile, 'utf8');
+  // npm packages stay external: resolved at runtime from the payload's node_modules.
+  assert.ok(result.externals.some((name: string) => !name.startsWith('.')), 'external npm packages expected');
+  assert.doesNotMatch(result.externals.join('\n'), /^(?:tsx|esbuild|@esbuild\/)/m);
+  assert.doesNotMatch(text, /node_modules\/tsx|node_modules\/esbuild/);
+  // Plain MJS scripts stay runtime modules beside the bundle, never compiled in.
+  assert.ok(result.externals.includes('../../scripts/update-core.mjs'), result.externals.join(', '));
+  assert.ok(result.externals.includes('../../scripts/podman-target.mjs'), result.externals.join(', '));
+  assert.ok(!text.includes(repo) && !text.includes(repo.split(path.sep).join('/')), 'absolute build path leaked');
+  assert.match(text, /import\.meta\.(?:dirname|url)/);
+  // The bundle parses as ESM (the embedded runtime re-checks it at packaging time).
+  const checked = spawnSync(process.execPath, ['--check', outfile], { encoding: 'utf8' });
+  assert.equal(checked.status, 0, checked.stderr);
+  const map = JSON.parse(await readFile(`${outfile}.map`, 'utf8'));
+  assert.ok(map.sources.length > 0 && map.sources.every((source: string) => !path.isAbsolute(source)), 'portable sourcemap');
+  // A bundle written elsewhere would address the scripts by a machine-specific
+  // path: refused rather than shipped unrelocatable.
+  await assert.rejects(buildServer({ repo, outfile: path.join(temp, 'index.js') }), /non relocalisable/);
+  // The CLI writes exactly dist/server/index.js and is idempotent.
+  const run = () => spawnSync(process.execPath, [path.join(repo, 'scripts', 'build-server.mjs')], { encoding: 'utf8', cwd: temp });
+  const first = run();
+  assert.equal(first.status, 0, first.stderr);
+  assert.match(first.stdout, /dist\/server\/index\.js/);
+  const digest = await hashFile(outfile);
+  assert.equal(run().status, 0);
+  assert.equal(await hashFile(outfile), digest, 'rebuilding the same sources must reproduce the same bytes');
+  const refused = spawnSync(process.execPath, [path.join(repo, 'scripts', 'build-server.mjs'), '--out', 'elsewhere'], { encoding: 'utf8', cwd: temp });
+  assert.equal(refused.status, 1);
+});
+
+async function compiledPayload(t: { after: (fn: () => Promise<void>) => void }, {
+  server = 'import express from "express"; console.log(typeof express);',
+  supervisor = [
+    'import path from "node:path";',
+    'export const buildSupervisorArguments = (root, entry) => entry === "server" ? [path.join(root, "dist", "server", "index.js")]',
+    '  : [path.join(root, "scripts", "runtime-services.mjs")];',
+  ].join('\n'),
+} = {}) {
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'ft next compiled smoke '));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const payload = path.join(temp, 'Ft_Next');
+  await files(payload, [...compiledRuntime, 'node_modules/tsx/dist/loader.mjs', 'node_modules/tsx/package.json', 'node_modules/pg/package.json']);
+  await writeFile(path.join(payload, 'dist/server/index.js'), server);
+  await writeFile(path.join(payload, 'scripts/supervisor.mjs'), supervisor);
+  await mkdir(path.join(payload, 'node_modules', 'express'), { recursive: true });
+  await writeFile(path.join(payload, 'node_modules/express/package.json'), '{"name":"express","main":"index.js"}');
+  await writeFile(path.join(payload, 'node_modules/express/index.js'), 'module.exports = {};\n');
+  const env: Record<string, string> = { PATH: '' };
+  for (const key of ['SystemRoot', 'WINDIR', 'COMSPEC', 'PATHEXT']) if (process.env[key]) env[key] = process.env[key]!;
+  return { payload, env };
+}
+
+test('smoke du serveur compilé : le superviseur lance dist/server/index.js directement, sans tsx, paquets résolus dans le paquet', async t => {
+  const { smoke } = { smoke: await import(new URL('../scripts/smoke-release.mjs', import.meta.url).href) };
+  const { payload, env } = await compiledPayload(t);
+  const report = await smoke.verifyCompiledRuntime({ payload, node: process.execPath, env });
+  assert.deepEqual(report.supervisorArguments.server, [path.join(payload, 'dist', 'server', 'index.js')]);
+  assert.deepEqual(report.supervisorArguments.services, [path.join(payload, 'scripts', 'runtime-services.mjs')]);
+  assert.deepEqual(report.externals, ['express']);
+  assert.equal(report.path, '');
+});
+
+test('smoke du serveur compilé : repli tsx, chargeur legacy, paquet absent, syntaxe invalide ou script manquant sont refusés', async t => {
+  const { smoke } = { smoke: await import(new URL('../scripts/smoke-release.mjs', import.meta.url).href) };
+  const verify = async (options: Parameters<typeof compiledPayload>[1], pattern: RegExp) => {
+    const { payload, env } = await compiledPayload(t, options);
+    await assert.rejects(smoke.verifyCompiledRuntime({ payload, node: process.execPath, env }), pattern, JSON.stringify(options).slice(0, 200));
+  };
+  await verify({ supervisor: 'export const buildSupervisorArguments = () => ["--import", "file:///tsx/dist/loader.mjs", "src/server/index.ts"];' },
+    /supervisor must start dist\/server\/index\.js directly/);
+  await verify({ server: 'import "tsx";' }, /legacy loader/);
+  await verify({ server: 'import "left-pad";' }, /Cannot find package|missing from the payload/);
+  await verify({ server: 'import express from "express"; const = ;' }, /SyntaxError|Unexpected/);
+  const missing = await compiledPayload(t);
+  await rm(path.join(missing.payload, 'scripts/migrate-postgres.mjs'));
+  await assert.rejects(smoke.verifyCompiledRuntime({ payload: missing.payload, node: process.execPath, env: missing.env }), { code: 'ENOENT' });
+  const empty = await compiledPayload(t);
+  await writeFile(path.join(empty.payload, 'dist/server/index.js'), '');
+  await assert.rejects(smoke.verifyCompiledRuntime({ payload: empty.payload, node: process.execPath, env: empty.env }), /Compiled server bundle missing or empty/);
 });
 
 test('la préparation refuse un runtime contenant npm ou des fichiers supplémentaires', async t => {
@@ -248,6 +361,7 @@ for (const platform of ['linux-x64', 'win32-x64'] as const) {
     for (const name of [
       'scripts/update-core.mjs', 'scripts/supervisor.mjs', 'release.json',
       platform === 'linux-x64' ? 'runtime/bin/node' : 'runtime/node.exe', 'runtime/LICENSE',
+      ...compiledRuntime,
     ]) assert(names.includes(name), name);
     assert(!names.some(name => /\.bin|\.local|\.git|typescript|private|tests\/|npm-cli/.test(name)));
     // Stable wrappers/bootstrap and operator docs are shipped only by the portable archive.
@@ -291,7 +405,7 @@ test('archive Linux native : racine Ft_Next et fichiers stables présents, aucun
   });
   const archive = path.join(out, metadata.portable.filename);
   const listing = (await exec('tar', ['-tzf', archive])).stdout;
-  for (const name of ['bootstrap.mjs', 'launch.sh', 'launch-desktop.sh', 'launch.cmd', 'launch-desktop.cmd', 'install.sh', 'README.md', 'PROJECT_STATUS.md', 'docs/RELEASES.md', 'runtime/bin/node', 'runtime/LICENSE'])
+  for (const name of ['bootstrap.mjs', 'launch.sh', 'launch-desktop.sh', 'launch.cmd', 'launch-desktop.cmd', 'install.sh', 'README.md', 'PROJECT_STATUS.md', 'docs/RELEASES.md', 'runtime/bin/node', 'runtime/LICENSE', ...compiledRuntime])
     assert(listing.includes(`Ft_Next/${name}\n`), name);
   assert(!listing.split('\n').some(name => /(?:^|\/)(?:\.local|\.git|\.bin|tests|typescript|npm)(?:\/|$)/.test(name)));
   const unpacked = path.join(temp, 'portable-extracted');
@@ -377,6 +491,13 @@ test('le packager macOS refuse tout hôte autre que macOS arm64 avant build, ré
   assert.match(script, /SHASUMS256\.txt officiel/);
   assert.match(script, /'--no-mac-metadata'/);
   assert.match(script, /COPYFILE_DISABLE: '1'/);
+  // tar is resolved through PATH (no hard-coded /usr/bin/tar), and the server
+  // bundle is compiled after Vite then parsed by the embedded runtime.
+  assert.doesNotMatch(script, /\/usr\/bin\/tar/);
+  assert.match(script, /const tar = await resolveTar\(\);\s+const download = /);
+  assert.match(script, /exec\(tar, \['--no-mac-metadata', '-czf'/);
+  assert.match(script, /await exec\(process\.execPath, \[path\.join\(repo, 'scripts', 'build-server\.mjs'\)\], \{ cwd: repo \}\);\s+const nodeDir/);
+  assert.match(script, /await exec\(node, \['--check', path\.join\(stage, 'dist', 'server', 'index\.js'\)\]/);
 });
 
 test('macOS : bundle de mise à jour et paquet portable partagent la disposition POSIX', () => {
