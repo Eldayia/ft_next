@@ -65,6 +65,6 @@ test('leçons : références résolues et chaque exercice couvert',()=>{
   }
   for(const exercise of exercises)
     assert.ok(lessonForSkills(exercise.skills),exercise.id+': aucune leçon');
-  for(const [exercise,lesson] of [['ft_putnbr','numbers'],['ft_strcpy','strings'],['args','arguments'],['ft_swap','pointers'],['rot_13','char-transform'],['ft_list_size','lists']])
+  for(const [exercise,lesson] of [['ft_putnbr','numbers'],['ft_strcpy','strings'],['args','arguments'],['ft_swap','pointers'],['rot_13','char-transform'],['ft_list_size','lists'],['tsp','backtracking']])
     assert.equal(lessonForSkills(exercises.find(e=>e.id===exercise)!.skills)?.id,lesson,exercise);
 });

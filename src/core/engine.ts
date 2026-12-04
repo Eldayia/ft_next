@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {skills} from '../../content/skills.js';
 import {exercises,exerciseById} from '../../content/exercises.js';
 import {lessonForSkills} from '../../content/lessons.js';
-import type {LearnerState,Mastery,Exercise,Mode,Attempt,ErrorType} from './types.js';
+import type {LearnerState,Mastery,Exercise,Mode,Attempt,ErrorType,Lesson} from './types.js';
 export const iso=(n=Date.now())=>new Date(n).toISOString();
 function initialMastery(s:(typeof skills)[number]):Mastery{return {skillId:s.id,masteryProbability:s.fragile?.3:s.seen?.45:.15,uncertainty:.85,retention:.3,transfer:.15,robustness:.1,automation:.1,lastPracticedAt:null,attemptCount:0,successCount:0,recentFailures:0,successfulDays:[]};}
 export function ensureSkillState(state:LearnerState){for(const skill of skills){state.mastery[skill.id]??=initialMastery(skill);state.memory[skill.id]??={skillId:skill.id,reviewDueAt:null,stability:0,lastSuccessfulRecall:null};}return state;}
@@ -11,12 +11,20 @@ export function seed(now=Date.now()):LearnerState{
  ensureSkillState(state);event(state,'profile_initialized',{note:'Profil local initialisé sans historique préchargé.'},now);refresh(state,now);return state;
 }
 export function event(s:LearnerState,type:string,data:Record<string,unknown>,now=Date.now()){s.events.push({id:randomUUID(),at:iso(now),type,data});}
-export function color(m:Mastery){if(m.recentFailures>0||(m.attemptCount>0&&m.masteryProbability<.45))return 'red';if(m.masteryProbability>=.75&&m.uncertainty<=.35&&m.retention>=.65&&m.robustness>=.6&&m.transfer>=.5&&m.successfulDays.length>=2)return 'green';return 'gray';}
-// Access is availability-based; prerequisite mastery remains advisory for learning paths.
+export function color(m:Mastery){if(m.recentFailures>0||(m.attemptCount>0&&m.masteryProbability<.45))return 'red';if(m.masteryProbability>=.7&&m.uncertainty<=.4&&m.retention>=.6&&m.robustness>=.5&&m.transfer>=.4&&m.successfulDays.length>=1)return 'green';return 'gray';}
+// L'accès ne dépend que de la disponibilité : un prérequis non maîtrisé n'exclut
+// jamais un exercice des candidats, il abaisse sa priorité d'un point chacun (malus dans priority()).
 export function unlocked(_s:LearnerState,e:Exercise){return e.available;}
 export function missingPrerequisites(s:LearnerState,e:Exercise){return e.prerequisites.filter(id=>{const m=s.mastery[id];return !m||m.masteryProbability<.4||m.recentFailures>=2;});}
-function recommendable(s:LearnerState,e:Exercise){return e.available&&missingPrerequisites(s,e).length===0;}
+function recommendable(_s:LearnerState,e:Exercise){return e.available;}
 export function hardEligible(s:LearnerState,e:Exercise){return unlocked(s,e)&&e.skills.every(id=>{const m=s.mastery[id];return m.successCount>=2&&m.masteryProbability>=.65&&m.recentFailures===0;})&&e.prerequisites.every(id=>s.mastery[id].masteryProbability>=.6);}
+// Compétence la plus faible de l'exercice : probabilité de maîtrise minimale,
+// à égalité la première déclarée dans e.skills.
+export function weakestSkill(s:LearnerState,e:Exercise){return e.skills.reduce((a,id)=>s.mastery[id].masteryProbability<s.mastery[a].masteryProbability?id:a,e.skills[0]);}
+// Le mode suit cette compétence la plus faible, pas seulement la principale :
+// hardEligible exige déjà TOUTES les compétences pour le Hard, une seule
+// compétence jamais réussie suffit donc à rester en mode libre.
+export function recommendedMode(s:LearnerState,e:Exercise):Mode{return hardEligible(s,e)?'timed_hard':s.mastery[weakestSkill(s,e)].successCount>0?'timed_normal':'free';}
 export function isDue(s:LearnerState,e:Exercise,now=Date.now()){return e.skills.some(id=>{const due=s.memory[id].reviewDueAt;return due&&Date.parse(due)<=now;});}
 export function isWeak(s:LearnerState,e:Exercise){return e.skills.some(id=>{const m=s.mastery[id];return m.recentFailures>0||(m.attemptCount>0&&m.masteryProbability<.6)||skills.find(x=>x.id===id)?.fragile&&m.successCount<2;});}
 // 0 sans date d'examen ou une fois passée, puis de 0 à 1 sur les 30 derniers jours.
@@ -28,15 +36,31 @@ export function priority(s:LearnerState,e:Exercise,now=Date.now()){
  const ms=e.skills.map(id=>s.mastery[id]);const avg=(key:keyof Mastery)=>ms.reduce((n,m)=>n+Number(m[key]),0)/ms.length;
  const recent=s.attempts.filter(a=>a.exerciseId===e.id&&a.finishedAt&&now-Date.parse(a.finishedAt)<3600_000).length;
  const mistakes=s.mistakes.filter(m=>e.skills.includes(m.skillId)&&now-Date.parse(m.lastSeenAt)<7*86400_000).reduce((n,m)=>n+Math.min(m.count,3),0);
- return (1-avg('masteryProbability'))*2+avg('uncertainty')+e.examRelevance+(isDue(s,e,now)?2:0)+(isWeak(s,e)?1.5:0)+Math.min(mistakes*.2,1)+(1-avg('transfer'))*.3-recent*.9+examUrgency(s,now)*(e.examRelevance+(isDue(s,e,now)?1:0));
+ return (1-avg('masteryProbability'))*2+avg('uncertainty')+e.examRelevance+(isDue(s,e,now)?2:0)+(isWeak(s,e)?1.5:0)+Math.min(mistakes*.2,1)+(1-avg('transfer'))*.3-recent*.9-missingPrerequisites(s,e).length+examUrgency(s,now)*(e.examRelevance+(isDue(s,e,now)?1:0));
 }
 export function candidates(s:LearnerState,now=Date.now()){return exercises.filter(e=>recommendable(s,e)).map(e=>({exercise:e,priority:priority(s,e,now)})).sort((a,b)=>b.priority-a.priority||a.exercise.difficulty-b.exercise.difficulty);}
+// Exercices praticables d'une leçon : liste explicite exerciseIds si elle
+// existe (exerciseId canonique en tête, garanti par le builder), sinon
+// dérivation déterministe depuis les compétences — exercices disponibles dont
+// une compétence figure dans skillIds, l'exercice canonique d'abord, puis
+// ceux dont la compétence principale est couverte, enfin difficulté
+// croissante puis identifiant pour un ordre total stable.
+export function lessonExerciseIds(l:Lesson):string[]{
+  if(l.exerciseIds?.length)return [...l.exerciseIds];
+  const covered=new Set(l.skillIds),rank=(e:Exercise)=>(e.id===l.exerciseId?0:2)+(covered.has(e.skills[0])?0:1);
+  return exercises.filter(e=>e.available&&e.skills.some(id=>covered.has(id))).sort((a,b)=>rank(a)-rank(b)||a.difficulty-b.difficulty||a.id.localeCompare(b.id)).map(e=>e.id);
+}
 export function recommend(s:LearnerState,now=Date.now()){
  const e=candidates(s,now)[0]?.exercise;if(!e)throw new Error('Aucun exercice de calibration disponible.');
- const repeated=s.mistakes.some(m=>e.skills.includes(m.skillId)&&m.count>=3);const due=isDue(s,e,now),weak=isWeak(s,e),examSoon=examUrgency(s,now)>=.5;const m=s.mastery[e.skills[0]];
- const mode:Mode=hardEligible(s,e)?'timed_hard':m.successCount>0?'timed_normal':'free';
+ const repeated=s.mistakes.some(m=>e.skills.includes(m.skillId)&&m.count>=3);const due=isDue(s,e,now),weak=isWeak(s,e),examSoon=examUrgency(s,now)>=.5;
+ // Le mode et le texte suivent la compétence la plus faible de l'exercice :
+ // c'est elle qui décide si l'entraînement doit rester libre ou non.
+ const m=s.mastery[weakestSkill(s,e)];
+ const mode=recommendedMode(s,e);
  const reasonText=repeated?'Une même erreur revient. Un rappel court, puis une nouvelle tentative, aideront à la corriger.':due?'Cette notion arrive à échéance : la retrouver sans aide vérifiera ce qui reste en mémoire.':weak?'Cette mécanique est fragile dans ton historique. Vérifions-la seule avant de la combiner sous pression.':examSoon?'Ton examen approche : on privilégie les notions les plus utiles le jour J.':m.attemptCount===0?'Tu as déjà rencontré cette notion, mais il manque une preuve pratique pour situer ton niveau.':mode==='timed_hard'?'Les réussites sans erreur permettent maintenant de vérifier cette mécanique sous une contrainte plus courte.':'Une nouvelle tentative chronométrée vérifiera si cette mécanique devient plus fluide.';
- return {exerciseId:e.id,mode,mainFactor:repeated?'repeated_mistake':due?'review_due':weak?'fragile':examSoon?'exam_soon':'calibration',skills:e.skills,reasonText,lessonId:repeated?lessonForSkills(e.skills)?.id:undefined,priority:priority(s,e,now),generatedAt:iso(now)};
+ // Quel que soit le facteur décidé, la recommandation porte la leçon qui
+ // couvre les compétences de l'exercice dès qu'elle existe.
+ return {exerciseId:e.id,mode,mainFactor:repeated?'repeated_mistake':due?'review_due':weak?'fragile':examSoon?'exam_soon':'calibration',skills:e.skills,reasonText,lessonId:lessonForSkills(e.skills)?.id,priority:priority(s,e,now),generatedAt:iso(now)};
 }
 export function refresh(s:LearnerState,now=Date.now()){s.recommendation=recommend(s,now);}
 export function choose(s:LearnerState,kind:string,random=Math.random){

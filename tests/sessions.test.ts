@@ -1,6 +1,7 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
 import {seed,startAttempt,finishAttempt} from '../src/core/engine.js';import {examProfile,examProfiles} from '../content/exam-profiles.js';
 import {startSession,finishSession,nextSessionAttempt,reconcileClocks,postMortem,pickSimulation,simulationScore,pickSprint,SPRINT_BUDGET_SECONDS,recurringMistakes} from '../src/core/sessions.js';import {exerciseById} from '../content/exercises.js';
+import {lessonForSkills} from '../content/lessons.js';
 test('Sprint partagé : 3 à 6 exercices, preuves immédiates, bilan réel',()=>{const s=seed(),session=startSession(s,'sprint');assert.ok(session.exerciseIds.length>=3&&session.exerciseIds.length<=6);const a=s.attempts[0];a.runs.push({id:'r',at:a.startedAt,correct:true,category:null,compileOutput:'',cases:[]});finishAttempt(s,a);assert.ok(s.evidence.length);assert.equal(nextSessionAttempt(s,session)?.exerciseId,session.exerciseIds[1]);finishSession(s,session);assert.equal(postMortem(s,session).attempts.length,2);});
 test('simulation : aucune preuve pendant le chrono, réinjection exactement une fois',()=>{const s=seed(),session=startSession(s,'simulation'),a=s.attempts[0];a.runs.push({id:'r',at:a.startedAt,correct:true,category:null,compileOutput:'',cases:[]});finishAttempt(s,a,Date.now(),true);assert.equal(s.evidence.length,0);finishSession(s,session);assert.equal(session.exerciseIds.length,5);assert.equal(session.score,10);assert.ok(s.evidence.length);const count=s.evidence.length;finishSession(s,session);assert.equal(s.evidence.length,count);});
 test('horloges sans pause : Normal continue, Hard termine, simulation expire',()=>{const t=Date.now(),s=seed(t);const a=startAttempt(s,exerciseById('ft_strlen'),'timed_normal',null,t);reconcileClocks(s,t+400000);assert.equal(a.status,'active');assert.equal(a.timerExpired,true);finishAttempt(s,a,t+400000);for(const m of Object.values(s.mastery)){m.successCount=3;m.masteryProbability=.9;m.recentFailures=0;}const hard=startAttempt(s,exerciseById('ft_strlen'),'timed_hard',null,t+500000);reconcileClocks(s,t+900000);assert.equal(hard.status,'finished');assert.equal(hard.withinTargetTime,false);const sim=startSession(s,'simulation',t+1000000);reconcileClocks(s,t+1000000+10800000);assert.ok(sim.finishedAt);assert.equal(sim.score,0);});
@@ -31,6 +32,18 @@ test('post-mortem : erreurs répétées de la session, une par type, avec leçon
   assert.equal(recurring[0].type,'edge_case');
   assert.ok(recurring[0].count>=2);
   assert.equal(recurring[0].lessonId,'strings');
+});
+
+test('post-mortem : échecs sous pression liés à leur leçon, forme compatible avec l’interface',()=>{
+  const s=seed(),session=startSession(s,'simulation',Date.now(),()=>0);
+  const a=s.attempts[0];a.runs.push({id:'r',at:a.startedAt,correct:false,category:'wrong_output',compileOutput:'',cases:[]});
+  finishAttempt(s,a,Date.now(),true);finishSession(s,session);
+  const report=postMortem(s,session),skills=exerciseById(session.exerciseIds[0]).skills;
+  assert.deepEqual(report.pressureFailures,skills,'la liste plate d’identifiants reste intacte pour l’interface');
+  assert.deepEqual(report.pressureFailureLessons,skills.map(id=>({skillId:id,lessonId:lessonForSkills([id])?.id??null})));
+  assert.ok(report.pressureFailureLessons.every(x=>typeof x.lessonId==='string'),'chaque compétence en échec sous pression pointe une leçon');
+  const sprint=startSession(s,'sprint');
+  assert.deepEqual(postMortem(s,sprint).pressureFailureLessons,[],'un Sprint n’a pas d’échec sous pression');
 });
 
 test('profils de rang : un sujet actuel par niveau, durée, score pondéré, sans migration',()=>{

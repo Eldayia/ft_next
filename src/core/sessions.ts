@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import type {LearnerState,LearningSession} from './types.js';
+import type {LearnerState,LearningSession,PressureFailure} from './types.js';
 import {candidates,iso,event,startAttempt,finishAttempt,applyEvidence,refresh} from './engine.js';
 import {exercises,exerciseById} from '../../content/exercises.js';
 import {lessonForSkills} from '../../content/lessons.js';
@@ -61,6 +61,14 @@ export function recurringMistakes(s:LearnerState,session:LearningSession){
  for(const m of s.mistakes){if(m.count<2||!seen.has(m.skillId+'|'+m.type))continue;const best=byType.get(m.type);if(!best||m.count>best.count)byType.set(m.type,{type:m.type,skillId:m.skillId,count:m.count,lessonId:lessonForSkills([m.skillId])?.id??null});}
  return [...byType.values()].sort((a,b)=>b.count-a.count).slice(0,3);
 }
+// Bilan d'une session terminée. pressureFailures reste la liste plate
+// d'identifiants de compétences attendue par l'interface actuelle ;
+// pressureFailureLessons ajoute le lien {skillId, lessonId} — une entrée par
+// compétence en échec sous pression, dédupliquée dans l'ordre de première
+// apparition, lessonId null si aucune leçon ne couvre la compétence.
 export function postMortem(s:LearnerState,session:LearningSession){
- const attempts=s.attempts.filter(a=>a.sessionId===session.id);return {session,recurring:recurringMistakes(s,session),attempts:attempts.map(a=>({attemptId:a.id,exerciseId:a.exerciseId,correct:a.correct,durationSeconds:a.durationSeconds,withinTargetTime:a.withinTargetTime,helpLevel:a.helpLevel,errors:[...new Set(a.runs.filter(r=>r.category).map(r=>r.category))]})),unattempted:session.exerciseIds.filter(id=>!attempts.some(a=>a.exerciseId===id)),automated:attempts.filter(a=>a.correct&&a.withinTargetTime&&a.helpLevel===0).length,toConsolidate:attempts.filter(a=>!a.correct||a.withinTargetTime===false||a.helpLevel>0).length,pressureFailures:session.kind==='simulation'?attempts.filter(a=>!a.correct).flatMap(a=>exerciseById(a.exerciseId).skills):[],recommendation:s.recommendation};
+ const attempts=s.attempts.filter(a=>a.sessionId===session.id);
+ const failedSkills=session.kind==='simulation'?attempts.filter(a=>!a.correct).flatMap(a=>exerciseById(a.exerciseId).skills):[];
+ const pressureFailureLessons:PressureFailure[]=[...new Map(failedSkills.map((id):[string,PressureFailure]=>[id,{skillId:id,lessonId:lessonForSkills([id])?.id??null}])).values()];
+ return {session,recurring:recurringMistakes(s,session),attempts:attempts.map(a=>({attemptId:a.id,exerciseId:a.exerciseId,correct:a.correct,durationSeconds:a.durationSeconds,withinTargetTime:a.withinTargetTime,helpLevel:a.helpLevel,errors:[...new Set(a.runs.filter(r=>r.category).map(r=>r.category))]})),unattempted:session.exerciseIds.filter(id=>!attempts.some(a=>a.exerciseId===id)),automated:attempts.filter(a=>a.correct&&a.withinTargetTime&&a.helpLevel===0).length,toConsolidate:attempts.filter(a=>!a.correct||a.withinTargetTime===false||a.helpLevel>0).length,pressureFailures:failedSkills,pressureFailureLessons,recommendation:s.recommendation};
 }
