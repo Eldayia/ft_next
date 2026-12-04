@@ -26,7 +26,7 @@
   sert aux mises à jour et à la préparation de l'image du runner à la première
   compilation si elle est absente.
 
-Les distributions embarquent **Node.js 22.23.5**, React/Express, l'interface
+Les distributions embarquent **Node.js 26.14.0**, React/Express, l'interface
 préconstruite et les dépendances de production. Aucun Node/npm système, build,
 GTK/WebKit ou Python n'est requis pour ce nouveau parcours. Les installateurs
 n'installent pas de paquets système ni Podman, et ne créent/réparent pas

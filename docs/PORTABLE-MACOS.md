@@ -27,7 +27,7 @@
   `/opt/homebrew/bin` au `PATH` : une application lancée depuis le Finder ou
   le Dock ne reçoit que le `PATH` système.
 
-Le runtime **Node.js 22.23.5** officiel (signé et notarisé par le projet
+Le runtime **Node.js 26.14.0** officiel (signé et notarisé par le projet
 Node.js) est embarqué ; aucun Node, npm ni Xcode n'est requis.
 
 ## Assets

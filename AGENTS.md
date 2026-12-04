@@ -7,7 +7,7 @@
 - `tsx`, `esbuild` et `pg` restent des dépendances réelles, inutilisées à l'exécution du serveur compilé : l'empreinte legacy des services (`SERVICE_FILES` dans `scripts/update-core.mjs`, dont `scripts/services.ts`, `scripts/seccomp-runner.json` et `src/server/db.ts`) et les anciens updaters les exigent. Ne pas les supprimer.
 
 ## Installation et exécution
-- Dépendances déjà présentes : `npm install`. Sources : Node >= 22.13 imposé par `.npmrc` (`engine-strict=true`).
+- Dépendances déjà présentes : `npm install`. Sources : Node >= 26.0.0 imposé par `.npmrc` (`engine-strict=true`).
 - `npm run services` (`scripts/runtime-services.mjs`) prépare `.local/ft-next.db` (SQLite via `node:sqlite`) : aucun Podman ni PostgreSQL sur une racine fraîche. L'image du runner est préparée paresseusement à la première compilation (`src/server/runner.ts`), jamais au démarrage.
 - Racine héritée (`.local/db.json`) : migration unique PostgreSQL→SQLite au démarrage (`scripts/migrate-postgres.mjs`). Podman peut être requis une fois (démarrage de `ft-next-db`) ; conteneur et volume `ft-next-postgres` préservés, jamais supprimés ; `db.json` devient `db.json.migrated` après succès. `FT_NEXT_SKIP_PG_MIGRATION=1` = contournement explicite (base SQLite vide, historique hérité ignoré). Après migration, la base vivante est SQLite : sauvegarder `.local/`.
 - `npm run dev` lance uniquement le serveur TSX ; `npm run build` vérifie TypeScript puis écrit l'interface dans `dist/` et compile `dist/server/index.js` ; `npm start` lance `runtime-services` puis `dist/server/index.js`. Les releases exécutent ce bundle directement.

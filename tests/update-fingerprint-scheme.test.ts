@@ -76,7 +76,7 @@ async function scheme2Tree(root: string, version: string, serviceFiles: string[]
   files['package-lock.json'] = '{"lockfileVersion":3}';
   files['dist/index.html'] = '<!doctype html><html><head><script type="module" src="/assets/app.js"></script></head><body><div id="root"></div></body></html>';
   files['dist/assets/app.js'] = '// compiled UI entry\n';
-  const release: Record<string, unknown> = {name: 'Ft_Next', version, platform, node: 'v22.23.5', updaterProtocol: 1,
+  const release: Record<string, unknown> = {name: 'Ft_Next', version, platform, node: 'v26.14.0', updaterProtocol: 1,
     stateCompatibility: 1, fingerprintScheme: 2, serviceFiles, serviceFingerprint: '0'.repeat(64)};
   for (const [name, content] of Object.entries(files)) await file(root, name, content);
   await file(root, 'release.json', JSON.stringify(release));
@@ -291,7 +291,7 @@ function manifestFixture(version: string, scheme: 'legacy' | 'scheme2', serviceF
   const base = {schema: 1 as const, repository: 'Eldayia/ft_next' as const, version, tag: `v${version}`, commit: 'a'.repeat(40),
     minUpdaterProtocol: 1 as const, stateCompatibility: 1 as const, serviceFingerprint,
     artifacts: [{platform, filename: `Ft_Next-v${version}-${platform}.update.gz`, format: 'ftnext-gzip-v1' as const,
-      bytes: 10, sha256: 'd'.repeat(64), expandedBytes: 100, entries: 1, nodeVersion: 'v22.23.5'}]};
+      bytes: 10, sha256: 'd'.repeat(64), expandedBytes: 100, entries: 1, nodeVersion: 'v26.14.0'}]};
   return scheme === 'scheme2' ? {...base, fingerprintScheme: 2, serviceFiles: DECLARED_SERVICE_FILES} : base;
 }
 async function serviceFixture(manifest: UpdateManifest, installed: string) {

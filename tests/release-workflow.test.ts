@@ -36,9 +36,9 @@ async function fixture(t: {after: (fn: () => Promise<void>) => void}, windowsVer
     const bundle = `${platform} fixture update bytes`;
     const portable = `${platform} fixture portable bytes`;
     const meta = {
-      schema: 1, version: v, platform, nodeVersion: 'v22.23.5', serviceFingerprint: fingerprint,
+      schema: 1, version: v, platform, nodeVersion: 'v26.14.0', serviceFingerprint: fingerprint,
       artifact: {platform, filename: names.bundle, format: 'ftnext-gzip-v1', ...digest(bundle),
-        expandedBytes: 4096, entries: 12, nodeVersion: 'v22.23.5'},
+        expandedBytes: 4096, entries: 12, nodeVersion: 'v26.14.0'},
       portable: {filename: names.portable, ...digest(portable)},
     };
     await writeFile(path.join(directory, names.metadata), JSON.stringify(meta));

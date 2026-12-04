@@ -277,7 +277,7 @@ test('la préparation refuse un runtime contenant npm ou des fichiers supplémen
   const { stage } = await fixture(temp, 'linux-x64');
   await files(stage, ['runtime/bin/npm']);
   await assert.rejects(prepareReleaseStage({
-    stage, version: '1.2.3', platform: 'linux-x64', nodeVersion: 'v22.23.5', nodeArchiveSha256: 'a'.repeat(64),
+    stage, version: '1.2.3', platform: 'linux-x64', nodeVersion: 'v26.14.0', nodeArchiveSha256: 'a'.repeat(64),
   }), /Runtime portable non minimal/);
 });
 
@@ -287,7 +287,7 @@ test('la préparation refuse une dépendance marquée dev dans le lockfile même
   const { stage } = await fixture(temp, 'linux-x64');
   await files(stage, ['node_modules/typescript/index.js']);
   await assert.rejects(prepareReleaseStage({
-    stage, version: '1.2.3', platform: 'linux-x64', nodeVersion: 'v22.23.5', nodeArchiveSha256: 'a'.repeat(64),
+    stage, version: '1.2.3', platform: 'linux-x64', nodeVersion: 'v26.14.0', nodeArchiveSha256: 'a'.repeat(64),
   }), /Dépendance de développement interdite/);
 });
 
@@ -317,12 +317,12 @@ for (const platform of ['linux-x64', 'win32-x64'] as const) {
     t.after(() => rm(temp, { recursive: true, force: true }));
     const { stage } = await fixture(temp, platform);
     const fingerprint = await prepareReleaseStage({
-      stage, version: '1.2.3', platform, nodeVersion: 'v22.23.5', nodeArchiveSha256: 'a'.repeat(64),
+      stage, version: '1.2.3', platform, nodeVersion: 'v26.14.0', nodeArchiveSha256: 'a'.repeat(64),
     });
     assert.equal(fingerprint, await serviceFingerprint(stage));
     const manifest = JSON.parse(await readFile(path.join(stage, 'release.json'), 'utf8'));
     assert.deepEqual(manifest, {
-      name: 'Ft_Next', version: '1.2.3', platform, node: 'v22.23.5', nodeArchiveSha256: 'a'.repeat(64),
+      name: 'Ft_Next', version: '1.2.3', platform, node: 'v26.14.0', nodeArchiveSha256: 'a'.repeat(64),
       updaterProtocol: 1, stateCompatibility: 1, serviceFingerprint: fingerprint,
     });
     const licenses = JSON.parse(await readFile(path.join(stage, 'THIRD-PARTY-LICENSES.json'), 'utf8'));
@@ -339,7 +339,7 @@ for (const platform of ['linux-x64', 'win32-x64'] as const) {
     await writeFile(path.join(out, 'user-file.txt'), 'preserve');
     const portableFilename = `Ft_Next-v1.2.3-${platform}.${platform === 'linux-x64' ? 'tar.gz' : 'zip'}`;
     const metadata = await emitReleaseArtifacts({
-      stage, work, out, version: '1.2.3', platform, nodeVersion: 'v22.23.5',
+      stage, work, out, version: '1.2.3', platform, nodeVersion: 'v26.14.0',
       serviceFingerprint: fingerprint, portableFilename,
       buildPortable: destination => writeFile(destination, 'portable archive fixture'),
     });
@@ -348,10 +348,10 @@ for (const platform of ['linux-x64', 'win32-x64'] as const) {
     ].sort());
     assert.deepEqual(JSON.parse(await readFile(path.join(out, `${platform}-metadata.json`), 'utf8')), metadata);
     assert.equal(metadata.schema, 1);
-    assert.equal(metadata.nodeVersion, 'v22.23.5');
+    assert.equal(metadata.nodeVersion, 'v26.14.0');
     assert.equal(metadata.serviceFingerprint, fingerprint);
     assert.equal(metadata.artifact.format, 'ftnext-gzip-v1');
-    assert.equal(metadata.artifact.nodeVersion, 'v22.23.5');
+    assert.equal(metadata.artifact.nodeVersion, 'v26.14.0');
     assert.equal(metadata.portable.bytes, Buffer.byteLength('portable archive fixture'));
     assert.equal(metadata.portable.sha256, await hashFile(path.join(out, portableFilename)));
     const bundlePath = path.join(out, metadata.artifact.filename);
@@ -386,7 +386,7 @@ for (const platform of ['linux-x64', 'win32-x64'] as const) {
     const secondWork = path.join(temp, 'second-artifacts');
     await mkdir(secondWork);
     await assert.rejects(emitReleaseArtifacts({
-      stage, work: secondWork, out, version: '1.2.3', platform, nodeVersion: 'v22.23.5',
+      stage, work: secondWork, out, version: '1.2.3', platform, nodeVersion: 'v26.14.0',
       serviceFingerprint: fingerprint, portableFilename,
       buildPortable: destination => writeFile(destination, 'must not overwrite'),
     }), /Sortie déjà présente/);
@@ -401,13 +401,13 @@ test('archive Linux native : racine Ft_Next et fichiers stables présents, aucun
   t.after(() => rm(temp, { recursive: true, force: true }));
   const { stage } = await fixture(temp, 'linux-x64');
   const fingerprint = await prepareReleaseStage({
-    stage, version: '1.2.3', platform: 'linux-x64', nodeVersion: 'v22.23.5', nodeArchiveSha256: 'a'.repeat(64),
+    stage, version: '1.2.3', platform: 'linux-x64', nodeVersion: 'v26.14.0', nodeArchiveSha256: 'a'.repeat(64),
   });
   const work = path.join(temp, 'artifacts');
   const out = path.join(temp, 'out');
   await mkdir(work);
   const metadata = await emitReleaseArtifacts({
-    stage, work, out, version: '1.2.3', platform: 'linux-x64', nodeVersion: 'v22.23.5',
+    stage, work, out, version: '1.2.3', platform: 'linux-x64', nodeVersion: 'v26.14.0',
     serviceFingerprint: fingerprint, portableFilename: 'Ft_Next-v1.2.3-linux-x64.tar.gz',
     buildPortable: destination => exec('tar', ['-czf', destination, '-C', temp, 'Ft_Next']),
   });
@@ -495,7 +495,7 @@ test('le packager macOS refuse tout hôte autre que macOS arm64 avant build, ré
   assert.match(result.stderr, /macOS Apple Silicon \(arm64\) natif|Packaging portable indisponible/);
   assert.deepEqual(await readdir(output), []);
   const script = await readFile(path.join(repo, 'scripts', 'package-macos.mjs'), 'utf8');
-  assert.match(script, /const release = 'v22\.23\.5';/);
+  assert.match(script, /const release = 'v26\.14\.0';/);
   assert.match(script, /SHASUMS256\.txt officiel/);
   assert.match(script, /'--no-mac-metadata'/);
   assert.match(script, /COPYFILE_DISABLE: '1'/);

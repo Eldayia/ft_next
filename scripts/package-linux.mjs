@@ -20,7 +20,7 @@ const out = path.resolve(process.env.OUTPUT_DIR || path.join(repo, 'release'));
 const archive = `Ft_Next-v${version}-${platform}.tar.gz`;
 const official = 'https://nodejs.org/dist';
 // Pin a maintained LTS release; never inherit the packager machine's Node.
-const release = 'v22.23.5';
+const release = 'v26.14.0';
 makeReleaseManifest(version, release, '0'.repeat(64), platform);
 // Resolved through PATH before any network access, scratch directory or output.
 const tar = await resolveTar();

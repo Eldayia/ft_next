@@ -10,7 +10,7 @@ de tag ou opération de push n'a été effectuée dans ce chantier, faute
 d'autorisation explicite.
 
 La distribution cible Linux x64, Windows 10/11 x64 et macOS Apple Silicon
-(arm64, macOS 12+), avec **Node.js 22.23.5**
+(arm64, macOS 12+), avec **Node.js 26.14.0**
 embarqué et application locale React/Express préconstruite. Podman reste un
 prérequis préparé séparément (Linux local/rootless ; Windows machine Podman
 locale avec WSL2) mais n'est requis que pour le **runner** (compilation) et

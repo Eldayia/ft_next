@@ -1,7 +1,10 @@
 // Compiles the TypeScript server into dist/server/index.js for packaged releases.
 //
-// The bundle is ESM for the embedded Node 22 with every npm package external
-// (resolved at runtime from the payload's node_modules). Plain scripts/*.mjs stay
+// The bundle is ESM for the embedded Node 26 with every npm package external
+// (resolved at runtime from the payload's node_modules). Its esbuild target
+// (NODE_TARGET below) deliberately stays low, as a conservative choice: the
+// bundle only ever runs on the Node 26 runtime shipped with it, or from sources
+// on a host Node meeting `engines`. Plain scripts/*.mjs stay
 // external too: the server imports scripts/update-core.mjs dynamically and that
 // module locates the updater files relative to its own scripts/ directory, and the
 // runtime-services/migrate-postgres scripts are never compiled in either. Vite

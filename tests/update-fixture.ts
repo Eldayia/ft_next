@@ -10,7 +10,7 @@ export function productionFixtureFiles({version, platform, serviceFingerprint = 
   const files = Object.fromEntries(requiredApplicationFiles(platform).map(name => [name, `// fixture:${name}\n`]));
   files['package.json'] = JSON.stringify({name: 'ft_next', version, type: 'module'});
   files['package-lock.json'] = '{"lockfileVersion":3}';
-  files['release.json'] = JSON.stringify({name: 'Ft_Next', version, platform, node: 'v22.23.5',
+  files['release.json'] = JSON.stringify({name: 'Ft_Next', version, platform, node: 'v26.14.0',
     updaterProtocol: 1, stateCompatibility: 1, serviceFingerprint});
   files['THIRD-PARTY-LICENSES.json'] = '[]';
   files['dist/index.html'] = '<!doctype html><html><head><script type="module" src="/assets/app.js"></script>' +

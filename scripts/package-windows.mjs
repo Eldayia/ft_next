@@ -18,7 +18,7 @@ const pkg = JSON.parse(await readFile(path.join(repo, 'package.json'), 'utf8'));
 const version = pkg.version;
 const platform = 'win32-x64';
 // Never inherit the packager machine's Node version for the shipped runtime.
-const release = 'v22.23.5';
+const release = 'v26.14.0';
 makeReleaseManifest(version, release, '0'.repeat(64), platform);
 const out = path.resolve(process.env.OUTPUT_DIR || path.join(repo, 'release'));
 const archive = `Ft_Next-v${version}-${platform}.zip`;

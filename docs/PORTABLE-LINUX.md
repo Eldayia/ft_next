@@ -7,7 +7,7 @@
 
 ## Contenu et prérequis
 
-`Ft_Next-vVERSION-linux-x64.tar.gz` embarque **Node.js 22.23.5**, dont le
+`Ft_Next-vVERSION-linux-x64.tar.gz` embarque **Node.js 26.14.0**, dont le
 SHA-256 est vérifié au packaging contre `SHASUMS256.txt` officiel, l'application
 React/Express, `dist/` et les dépendances de production. Les chemins `src/` et
 `content/` restent présents pour l'exécution locale ; ce n'est pas un checkout

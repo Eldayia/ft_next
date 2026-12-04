@@ -20,18 +20,18 @@ test('seuls Linux x64 et Windows x64 sont des cibles portables', () => {
 
 test('le manifeste Windows conserve le contrat et la valeur Linux par défaut', () => {
   const sha = 'b'.repeat(64);
-  const linux = makeReleaseManifest('1.2.3', 'v22.23.5', sha);
+  const linux = makeReleaseManifest('1.2.3', 'v26.14.0', sha);
   assert.equal(linux.platform, 'linux-x64');
-  assert.deepEqual(makeReleaseManifest('1.2.3', 'v22.23.5', sha, 'win32-x64'), {
+  assert.deepEqual(makeReleaseManifest('1.2.3', 'v26.14.0', sha, 'win32-x64'), {
     ...linux, platform: 'win32-x64',
   });
-  assert.equal(makeReleaseManifest('1.2.3', 'v22.23.5', sha, 'linux-x64').platform, 'linux-x64');
+  assert.equal(makeReleaseManifest('1.2.3', 'v26.14.0', sha, 'linux-x64').platform, 'linux-x64');
   // Runtime validation must also protect JS callers, not only the declaration file.
   for (const platform of ['win32-arm64', 'linux-arm64', 'windows-x64', ''])
-    assert.throws(() => makeReleaseManifest('1.2.3', 'v22.23.5', sha, platform as 'win32-x64'), /Plateforme portable invalide/);
-  assert.throws(() => makeReleaseManifest('../unsafe', 'v22.23.5', sha, 'win32-x64'), /Version Ft_Next invalide/);
+    assert.throws(() => makeReleaseManifest('1.2.3', 'v26.14.0', sha, platform as 'win32-x64'), /Plateforme portable invalide/);
+  assert.throws(() => makeReleaseManifest('../unsafe', 'v26.14.0', sha, 'win32-x64'), /Version Ft_Next invalide/);
   assert.throws(() => makeReleaseManifest('1.2.3', 'system', sha, 'win32-x64'), /Version Node invalide/);
-  assert.throws(() => makeReleaseManifest('1.2.3', 'v22.23.5', 'bad', 'win32-x64'), /SHA256 Node invalide/);
+  assert.throws(() => makeReleaseManifest('1.2.3', 'v26.14.0', 'bad', 'win32-x64'), /SHA256 Node invalide/);
 });
 
 test('le staging Windows copie seulement les entrées applicatives et les docs autorisées', async t => {
@@ -82,7 +82,7 @@ test('launch.cmd utilise le bootstrap et le runtime de secours seulement en réc
 
 test('le packager épingle le ZIP officiel, appelle npm sans shell et passe les chemins PowerShell en arguments', async () => {
   const script = await readFile(path.join(repo, 'scripts', 'package-windows.mjs'), 'utf8');
-  assert.match(script, /const release = 'v22\.23\.5'/);
+  assert.match(script, /const release = 'v26\.14\.0'/);
   assert.match(script, /const official = 'https:\/\/nodejs\.org\/dist'/);
   assert.match(script, /const nodeDir = `node-\$\{release\}-win-x64`/);
   assert.match(script, /const nodeZip = `\$\{nodeDir\}\.zip`/);

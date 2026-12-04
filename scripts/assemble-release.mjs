@@ -23,7 +23,7 @@ const REPOSITORY = 'Eldayia/ft_next';
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const SHA256 = /^[a-f0-9]{64}$/;
 const COMMIT = /^[a-f0-9]{40}$/;
-const NODE = 'v22.23.5';
+const NODE = 'v26.14.0';
 const repo = fileURLToPath(new URL('..', import.meta.url));
 
 function check(condition, message) {

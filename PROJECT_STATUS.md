@@ -24,11 +24,13 @@
 
 Le code du chantier comporte désormais :
 
-- Packaging natif Linux x64 / Windows x64, runtime embarqué Node.js 22.23.5,
+- Packaging natif Linux x64 / Windows x64, runtime embarqué Node.js 26.14.0,
   application React/Express et dépendances de production ; pas de npm/build
   sur le poste utilisateur.
-- Serveur compilé `dist/server/index.js` (esbuild, cible node22, paquets npm
-  externes), exécuté directement par `npm start` et par les releases ;
+- Serveur compilé `dist/server/index.js` (esbuild, paquets npm externes),
+  exécuté directement par `npm start` et par les releases ; sa cible esbuild
+  reste volontairement basse (`node22`), un choix conservateur, alors que le
+  runtime embarqué et le prérequis des sources sont désormais Node.js 26 ;
   `tsx`/`pg` restent des dépendances réelles mais inutilisées à l'exécution
   (payload de compatibilité exigé par l'empreinte legacy des anciens updaters).
 - Stockage SQLite embarqué (`node:sqlite`) en `.local/ft-next.db` ; l'image du

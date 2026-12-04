@@ -22,7 +22,7 @@ const archive = `Ft_Next-v${version}-${platform}.tar.gz`;
 const official = 'https://nodejs.org/dist';
 // Pin a maintained LTS release; never inherit the packager machine's Node.
 // Official macOS binaries are signed and notarized by the Node.js project.
-const release = 'v22.23.5';
+const release = 'v26.14.0';
 makeReleaseManifest(version, release, '0'.repeat(64), platform);
 // Resolved through PATH (never a hard-coded absolute tar path) before any network
 // access, scratch directory or output; bsdtar keeps --no-mac-metadata below.

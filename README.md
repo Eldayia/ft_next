@@ -9,7 +9,7 @@
 [![CI](https://github.com/Eldayia/ft_next/actions/workflows/ci.yml/badge.svg)](https://github.com/Eldayia/ft_next/actions/workflows/ci.yml)
 [![Dernière release](https://img.shields.io/github/v/release/Eldayia/ft_next)](https://github.com/Eldayia/ft_next/releases)
 ![Plateformes](https://img.shields.io/badge/plateformes-Linux%20%7C%20Windows%20%7C%20macOS-informational)
-![Node.js 22](https://img.shields.io/badge/Node.js-22-339933?logo=nodedotjs&logoColor=white)
+![Node.js 26](https://img.shields.io/badge/Node.js-26-339933?logo=nodedotjs&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
 ![SQLite](https://img.shields.io/badge/donn%C3%A9es-SQLite%20locale-003B57?logo=sqlite&logoColor=white)
@@ -86,7 +86,7 @@ Les releases sont publiées sur la page [Releases](https://github.com/Eldayia/ft
 | Windows x64 | `Ft_Next-vVERSION-win32-x64.zip`, puis `launch.cmd` | `Ft_Next-vVERSION-win32-x64-setup.exe` |
 | macOS Apple Silicon | `Ft_Next-vVERSION-darwin-arm64.tar.gz`, puis `./launch.sh` | `sh Ft_Next-vVERSION-darwin-arm64-install.run` |
 
-- Les archives embarquent **Node.js 22.23.5** et l'application préconstruite : aucun Node, npm ou build n'est requis sur ton poste.
+- Les archives embarquent **Node.js 26.14.0** et l'application préconstruite : aucun Node, npm ou build n'est requis sur ton poste.
 - Les chemins d'installation par défaut sont `~/.local/share/ft_next` (Linux), `%LOCALAPPDATA%\Ft_Next` (Windows) et `~/Library/Application Support/Ft_Next` (macOS, avec `~/Applications/Ft_Next.app`).
 - Les installateurs refusent une cible existante, active ou située dans un checkout Git. Seule exception : un `$HOME` lui-même versionné dans Git (setup dotfiles) ne bloque pas, la vérification s'arrêtant au répertoire home. Ne supprime pas et ne déplace pas une ancienne installation pour contourner ce refus.
 
@@ -98,7 +98,7 @@ Les releases sont publiées sur la page [Releases](https://github.com/Eldayia/ft
 
 ### Depuis les sources
 
-Ce parcours est destiné aux développeurs. Il nécessite Node.js 22.13 ou plus (imposé par `.npmrc` avec `engine-strict`). Podman n'est requis que pour les tests du runner réel et la migration héritée.
+Ce parcours est destiné aux développeurs. Il nécessite Node.js 26.0.0 ou plus (imposé par `.npmrc` avec `engine-strict`). Podman n'est requis que pour les tests du runner réel et la migration héritée.
 
 ```bash
 git clone https://github.com/Eldayia/ft_next.git
