@@ -44,13 +44,13 @@ Ft_Next est une application locale d'entraînement au C. Elle propose des exerci
 
 ## Fonctionnalités
 
-- **95 exercices C** du catalogue (Piscine, Rank 02, Rank 03, Rank 04, historique et fondamentaux), tous accessibles en modes **Libre**, **Normal** et **Hard**, sans prérequis. Les suggestions d'exercices préparatoires restent facultatives.
+- **104 exercices C** du catalogue (Piscine, Rank 02, Rank 03, Rank 04, historique, fondamentaux et variantes d'entraînement), tous accessibles en modes **Libre**, **Normal** et **Hard**, sans prérequis. Les suggestions d'exercices préparatoires restent facultatives.
 - **Atelier de code** avec brouillon persistant, éditeur CodeMirror 6 (Standard, Vim ou Emacs), compilation et tests isolés. Le runner détecte la réussite, une mauvaise sortie, une erreur de compilation, un timeout et l'usage de fonctions interdites.
 - **IDE externe** : travaille un exercice dans ton propre éditeur, Ft_Next compile ce que tu enregistres. Détails dans [Utilisation](#ide-externe).
-- **Banque d'examens rangée par parcours et niveau** : Piscine, Rank 02 (niveaux 1 à 4), Rank 03 et Rank 04 (niveaux 1 et 2), Historique et Fondamentaux. Les projets du tronc commun `ft_printf` et `get_next_line` ne sont pas proposés. Détail dans [docs/PUBLIC_COVERAGE.md](docs/PUBLIC_COVERAGE.md).
+- **Banque d'examens rangée par parcours et niveau** : Piscine (niveaux 1 à 4), Rank 02 (niveaux 1 à 4), Rank 03 et Rank 04 (niveaux 1 et 2), Historique et Fondamentaux. Les projets du tronc commun `ft_printf` et `get_next_line` ne sont pas proposés, pas plus que les rangs supérieurs Rank 05 (C++) et Rank 06 (`mini_serv`), exclus volontairement. Détail dans [docs/PUBLIC_COVERAGE.md](docs/PUBLIC_COVERAGE.md).
 - **26 leçons** pilotées par données : code à gauche, explication à droite. Une leçon peut être relue sans augmenter la maîtrise.
 - **Sprint chronométré** d'environ 20 minutes (3 à 6 exercices) avec bilan de session.
-- **Recommandations explicables** à partir d'un graphe de compétences (101 compétences suivies).
+- **Recommandations explicables** à partir d'un graphe de compétences (104 compétences suivies).
 - **Date d'examen facultative** : compte à rebours sur l'accueil et recommandations renforcées sur les 30 derniers jours.
 - **Examen blanc** : profil générique (5 niveaux, 3 heures) et profils **Rank 02** (4 niveaux, 2 heures), **Rank 03** et **Rank 04** (2 niveaux, 3 heures chacun), avec un sujet tiré au hasard par niveau parmi les sujets actuels du rang.
 - **Export et import** de la progression depuis **Compte et réglages**.

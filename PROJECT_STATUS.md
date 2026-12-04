@@ -85,13 +85,13 @@ Voir [Installation](docs/INSTALLATION.md) et [Releases et mises à jour](docs/RE
 
 ## Contenu actuel
 
-Exercices actifs : les 76 entrées du catalogue disposent désormais d’un énoncé, d’un starter, de tests visibles et cachés (vérifiés par la suite de tests), d’indices, d’une solution de référence et d’un harness exécutable.
+Exercices actifs : les 104 entrées du catalogue disposent désormais d’un énoncé, d’un starter, de tests visibles et cachés (vérifiés par la suite de tests), d’indices, d’une solution de référence et d’un harness exécutable.
 
 Cartographie publique : 72/72 références de la banque communautaire recensée dans le rapport sont implémentées et activées dans le Content Registry.
 
-Catalogue Ft_Next total actuel : 76 entrées actives (socle original, cartographie publique et exercice préparatoire malloc), avec 82 compétences suivies. Voir `docs/PUBLIC_COVERAGE.md`.
+Catalogue Ft_Next total actuel : 104 entrées actives (socle original, cartographie publique, exercice préparatoire malloc et packs additionnels : Rank 02, Rank 03, Rank 04, Piscine et variantes d’entraînement), avec 104 compétences suivies. Voir `docs/PUBLIC_COVERAGE.md`.
 
-Leçons (21) : fondamentaux, nombres/putnbr, pointeurs, strings, argc/argv, parsing, mémoire ; pour les exercices d’examen de niveau 1 et 2 : sortie exacte, alphabet et chiffres, arité des arguments, transformation de caractères ; pour les niveaux 3 à 5 : bits, ensembles de caractères, découpage en mots, fonctions de chaînes, arithmétique, bases numériques, tableaux d’entiers, listes chaînées, tri et grilles, piles et interpréteurs. Les 82 compétences et les 76 exercices sont reliés à une leçon.
+Leçons (26) : fondamentaux, nombres/putnbr, pointeurs, strings, argc/argv, parsing, mémoire ; pour les exercices d’examen de niveau 1 et 2 : sortie exacte, alphabet et chiffres, arité des arguments, transformation de caractères ; pour les niveaux 3 à 5 : bits, ensembles de caractères, découpage en mots, fonctions de chaînes, arithmétique, bases numériques, tableaux d’entiers, listes chaînées, tri et grilles, piles et interpréteurs ; dans les packs d’exercices : fonctions variadiques et lecture de stdin, tampons/lectures partielles/lignes, retour arrière, processus fork/tubes/exec, parseurs par descente récursive. Les 104 compétences et les 104 exercices sont reliés à une leçon.
 
 ## Vérification
 
