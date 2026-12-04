@@ -9,14 +9,14 @@ export async function api(path:string,body?:unknown,options?:{updateFlush?:boole
   try{
     r=await fetch('/api'+path,{method:body===undefined?'GET':'POST',headers:body===undefined?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
   }catch{
-    throw new Error('Next est momentanément injoignable. Vérifie que le service fonctionne puis réessaie.');
+    throw new Error('Ft_Next est momentanément injoignable. Vérifie que le service fonctionne puis réessaie.');
   }
   let data:any;
   try{data=await r.json();}
   catch{
-    throw new Error(r.ok?'Réponse invalide du service Next.':`Le service Next a répondu avec une erreur (${r.status}).`);
+    throw new Error(r.ok?'Réponse invalide du service Ft_Next.':`Le service Ft_Next a répondu avec une erreur (${r.status}).`);
   }
-  if(!r.ok)throw Object.assign(new Error(data.error??`Le service Next a répondu avec une erreur (${r.status}).`),{status:r.status,data});
+  if(!r.ok)throw Object.assign(new Error(data.error??`Le service Ft_Next a répondu avec une erreur (${r.status}).`),{status:r.status,data});
   return data;
   }finally{done();}
 }

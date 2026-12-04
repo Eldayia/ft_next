@@ -13,6 +13,9 @@ try{
   browser=await launchBrowser();
   const page=await browser.newPage({viewport:{width:1440,height:1000}});
   page.on('pageerror',error=>errors.push(error.message));
+  // Hermetique : sans ce mock, une release GitHub plus recente fait render la notice fixe (#update-notice), qui intercepte les clics.
+  const noUpdate=JSON.stringify({currentVersion:'0.1.0',latestVersion:'0.1.0',available:false,supported:true,cachedUntil:Date.now()+1000});
+  await page.route('**/api/updates',route=>route.fulfill({status:200,contentType:'application/json',body:noUpdate}));
   const code=()=>readCode(page.getByLabel('Code C',{exact:true}));
   const drafts=async()=>(await page.evaluate(async()=>fetch('/api/state').then(r=>r.json()))).attempts.find((a:any)=>a.status==='active').code as string;
   const dialogOpen=()=>page.evaluate(()=>!!document.querySelector('dialog[open]'));
@@ -153,6 +156,7 @@ try{
   // Chunk de l'éditeur injoignable : la textarea de repli porte le label « Code C » et enregistre le brouillon.
   const fallbackPage=await browser.newPage({viewport:{width:1440,height:1000}});
   fallbackPage.on('pageerror',error=>errors.push(error.message));
+  await fallbackPage.route('**/api/updates',route=>route.fulfill({status:200,contentType:'application/json',body:noUpdate}));
   await fallbackPage.route('**/assets/setup-*.js',route=>route.abort());
   await fallbackPage.goto(server.base);
   await fallbackPage.getByLabel('Ton blaze',{exact:true}).fill(username+'-repli');

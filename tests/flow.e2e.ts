@@ -29,7 +29,7 @@ try{
   const me=await page.evaluate(async()=>fetch('/api/auth/me').then(r=>r.json()));
   userId=me.user.id;
 
-  await page.getByRole('button',{name:'Commencer',exact:false}).click();
+  await page.getByRole('button',{name:'Commencer',exact:true}).click();
   await page.getByLabel('Code C').fill(exerciseById('ft_putnbr').solution);
   await page.getByRole('button',{name:'Compiler et tester'}).click();
   await page.getByText('Tous les tests sont réussis.',{exact:true}).waitFor({timeout:60000});

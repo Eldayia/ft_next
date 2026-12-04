@@ -25,6 +25,19 @@ try {
   await page.getByText("int zero = 0;",{exact:true}).waitFor();
   await page.getByText('Zéro numérique ; utilisé comme valeur, index ou condition fausse.',{exact:true}).waitFor();
 
+  // Onglets de section et résumé rapide : l'état actif est exposé aux technologies d'assistance.
+  const tabs=page.getByRole('tablist').getByRole('tab');
+  assert.equal(await tabs.first().getAttribute('aria-selected'),'true');
+  assert.equal(await tabs.nth(1).getAttribute('aria-selected'),'false');
+  await tabs.nth(1).click();
+  assert.equal(await tabs.nth(1).getAttribute('aria-selected'),'true');
+  const summaryToggle=page.getByRole('button',{name:'Résumé 30 secondes'});
+  assert.equal(await summaryToggle.getAttribute('aria-expanded'),'false');
+  await summaryToggle.click();
+  assert.equal(await summaryToggle.getAttribute('aria-expanded'),'true');
+  await summaryToggle.click();
+  assert.equal(await summaryToggle.getAttribute('aria-expanded'),'false');
+
   await page.getByRole('button',{name:'Compris',exact:true}).click();
   await page.getByText('Lecture enregistrée',{exact:true}).waitFor();
 

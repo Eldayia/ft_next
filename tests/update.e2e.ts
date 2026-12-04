@@ -116,7 +116,7 @@ async function confirm(page:Page){
   await page.getByRole('button',{name:'Confirmer et redémarrer'}).click();
 }
 async function openEditor(page:Page,mode='Libre'){
-  if(mode==='Libre')await page.getByRole('button',{name:'Commencer',exact:false}).click();
+  if(mode==='Libre')await page.getByRole('button',{name:'Commencer',exact:true}).click();
   else{
     await page.getByRole('button',{name:'Voir l’exercice',exact:true}).click();
     await page.getByRole('button',{name:mode+' ',exact:false}).click();

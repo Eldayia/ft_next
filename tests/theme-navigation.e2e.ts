@@ -12,6 +12,10 @@ try{
   browser=await launchBrowser();
   const page=await browser.newPage({viewport:{width:1440,height:1000}});
   page.on('pageerror',error=>errors.push(error.message));
+  // Hermetique : la notice de mise a jour reelle ne doit jamais devancer le lien d'evitement dans l'ordre de tabulation.
+  await page.route('**/api/updates',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({
+    currentVersion:'0.1.0',latestVersion:'0.1.0',available:false,supported:true,cachedUntil:Date.now()+1000,
+  })}));
   const attr=(name:string)=>page.evaluate(n=>document.documentElement.getAttribute(n),name);
   const hash=()=>page.evaluate(()=>window.location.hash);
 
@@ -133,6 +137,26 @@ try{
   await page.getByRole('heading',{name:'Raccourcis clavier'}).waitFor();
   await page.keyboard.press('Escape');
   await page.getByRole('heading',{name:'Raccourcis clavier'}).waitFor({state:'hidden'});
+
+  // Accessibilité : le lien d'évitement est le premier élément focusable, mène au contenu sans changer le hash,
+  // et un changement de route donne le focus au titre de la page.
+  assert.deepEqual(await page.evaluate(()=>{
+    const focusable=Array.from(document.querySelector('.shell')?.querySelectorAll('a[href],button,input,select,textarea,[tabindex]:not([tabindex="-1"])')??[]);
+    return [focusable[0]?.className,focusable[0]?.textContent?.trim()];
+  }),['skip-link','Aller au contenu']);
+  await page.evaluate(()=>{(document.activeElement as HTMLElement|null)?.blur?.();document.body.focus();});
+  for(let i=0;i<3;i++){
+    await page.keyboard.press('Tab');
+    if(await page.evaluate(()=>document.activeElement!==document.body))break;
+  }
+  assert.equal(await page.evaluate(()=>document.activeElement?.className),'skip-link');
+  assert.equal(await page.evaluate(()=>document.activeElement?.textContent?.trim()),'Aller au contenu');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.evaluate(()=>document.activeElement?.id),'contenu');
+  assert.equal(await hash(),'#/apprendre/entrainement');
+  await page.getByRole('button',{name:'Progrès',exact:true}).click();
+  await page.waitForFunction(()=>document.activeElement?.tagName==='H1');
+  assert.equal(await page.evaluate(()=>document.activeElement?.textContent?.trim()),'Ton parcours.');
 
   // Mobile : Compte et réglages reste accessible.
   await page.setViewportSize({width:420,height:900});

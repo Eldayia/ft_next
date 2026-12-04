@@ -8,7 +8,6 @@ export function ExamPrepMap({data,onOpenExercise,axis,onAxis}:any){
   const included=new Set(groups.flatMap(group=>group.exercises.map((exercise:any)=>exercise.id)));
   const otherExercises=data.catalog.filter((exercise:any)=>exercise.available&&!included.has(exercise.id));
   const activeExercises=selected==='other'?otherExercises:active?.exercises??[];
-  const systemTagged=data.catalog.some((exercise:any)=>exercise.skills.some((id:string)=>/system|syscall|file.?descriptor/i.test(id)));
 
   return <>
     <p className="intro">Choisis un axe ou un exercice directement. Ces regroupements utilisent les compétences déjà présentes dans le catalogue Ft_Next ; ils n’imposent aucun ordre.</p>
@@ -28,6 +27,5 @@ export function ExamPrepMap({data,onOpenExercise,axis,onAxis}:any){
         <span>{exercise.title}</span><small>{exercise.category} · niveau interne {exercise.difficulty} · {exercise.estimatedMinutes} min</small><span>Ouvrir la fiche →</span>
       </button>)}
     </section>}
-    {!systemTagged&&<p className="notice">Le catalogue ne porte pas de compétence transversale « système » identifiable par ses tags ; aucun axe système distinct n’est affiché.</p>}
   </>;
 }

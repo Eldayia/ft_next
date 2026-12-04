@@ -37,12 +37,12 @@ export function TrainingCatalog({data,section,track:routeTrack,level:routeLevel,
   return <>
     <div className="toolbar">
       <div className="filters" role="group" aria-label="Parcours">
-        <button className={!track?'active':''} onClick={()=>choose()}>Tous</button>
-        {tracks.map(t=><button className={track===t?'active':''} key={t} onClick={()=>choose(t)}>{TRACK_LABELS[t]}</button>)}
+        <button className={!track?'active':''} aria-pressed={!track} onClick={()=>choose()}>Tous</button>
+        {tracks.map(t=><button className={track===t?'active':''} aria-pressed={track===t} key={t} onClick={()=>choose(t)}>{TRACK_LABELS[t]}</button>)}
       </div>
       {track&&levels.length>0&&<div className="filters" role="group" aria-label="Niveau">
-        <button className={!level?'active':''} onClick={()=>choose(track)}>Tous niveaux</button>
-        {levels.map(n=><button className={level===n?'active':''} key={n} onClick={()=>choose(track,n)}>Niveau {n}</button>)}
+        <button className={!level?'active':''} aria-pressed={!level} onClick={()=>choose(track)}>Tous niveaux</button>
+        {levels.map(n=><button className={level===n?'active':''} aria-pressed={level===n} key={n} onClick={()=>choose(track,n)}>Niveau {n}</button>)}
       </div>}
       <div className="filter-row">
         <input aria-label="Rechercher un exercice" placeholder="Rechercher une notion…" value={query} onChange={e=>setQuery(e.target.value)}/>

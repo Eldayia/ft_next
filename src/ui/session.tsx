@@ -24,11 +24,13 @@ export function SessionIntro({kind,data,busy,action,onStart,onReview}:any){
     profile=sim?(data.examProfiles??[data.examProfile]).find((p:any)=>p.id===profileId)??data.examProfile:data.examProfile,
     isDefault=profile.id===data.examProfile.id,
     previous=[...data.sessions].filter((s:any)=>s.kind===kind&&s.finishedAt).reverse(),
-    // Vrais nombres d'exercices disponibles par niveau
-    levelsCounts = data.catalog.reduce((acc:any, e:any) => {
-      acc[e.difficulty] = (acc[e.difficulty] || 0) + 1;
-      return acc;
-    }, {});
+    // Vrai bassin de tirage par niveau, celui de pickSimulation : placements
+    // « current » du rang pour un profil de rang, sinon catalogue disponible du
+    // niveau hors sujets rank03/rank04. Le Sprint, lui, choisit dynamiquement
+    // parmi les meilleurs candidats : aucun compte fixe à afficher.
+    poolCount=(level:number)=>(profile.track
+      ?data.catalog.filter((e:any)=>e.available&&e.exam?.some((p:any)=>p.track===profile.track&&p.level===level&&p.pool==='current'))
+      :data.catalog.filter((e:any)=>e.available&&e.difficulty===level&&!e.exam?.some((p:any)=>p.track==='rank03'||p.track==='rank04'))).length;
   return <>
     <p className="eyebrow">{sim?'VÉRIFIER SOUS PRESSION':'RENDRE LES BASES PLUS FLUIDES'}</p>
     <h1>{sim?'Simuler l\'examen.':'Sprint'}</h1>
@@ -57,7 +59,7 @@ export function SessionIntro({kind,data,busy,action,onStart,onReview}:any){
       {sim && !isDefault && (
         <ul className="rules">
           {profile.rules.map((r:string)=><li key={r}>{r}</li>)}
-          <li>Exercices actuels par niveau : {profile.levels.map((l:number)=>`N${l} (${data.catalog.filter((e:any)=>e.exam?.some((p:any)=>p.track===profile.track&&p.level===l&&p.pool==='current')).length})`).join(', ')}</li>
+          <li>Exercices actuels par niveau : {profile.levels.map((l:number)=>`N${l} (${poolCount(l)})`).join(', ')}</li>
           <li><strong>Périmètre C uniquement</strong> (pas de C++)</li>
           <li>{profile.scoring}</li>
         </ul>
@@ -67,10 +69,7 @@ export function SessionIntro({kind,data,busy,action,onStart,onReview}:any){
           <li>3 heures, sans pause</li>
           <li>Un exercice par niveau (1 à 5), tiré au hasard</li>
           <li>Les sujets des deux dernières simulations sont évités</li>
-          <li>{levelsCounts[1] && levelsCounts[2] && levelsCounts[3] && levelsCounts[4] && levelsCounts[5]
-            ? `Exercices disponibles : N1 (${levelsCounts[1]}), N2 (${levelsCounts[2]}), N3 (${levelsCounts[3]}), N4 (${levelsCounts[4]}), N5 (${levelsCounts[5]})`
-            : 'Calcul du catalogue en cours…'}
-          </li>
+          <li>Exercices disponibles par niveau : {profile.levels.map((l:number)=>`N${l} (${poolCount(l)})`).join(', ')}</li>
           <li><strong>Périmètre C uniquement</strong> (pas de C++)</li>
           <li>Profil d’entraînement original en C, indépendant de l’examen officiel 42</li>
           <li>Barème interne : 10, 15, 20, 25 puis 30 points ; tous les tests du niveau doivent réussir</li>
@@ -79,8 +78,8 @@ export function SessionIntro({kind,data,busy,action,onStart,onReview}:any){
       )}
       <p>
         {sim
-          ? 'À chaque exercice, tu écris, testes et termines ta tentative. Un dépassement ne supprime pas ton travail. Le bilan distingue ce qui est fluide de ce qui reste à consolider.'
-          : 'À chaque exercice, tu écris, testes et termines ta tentative. Un dépassement ne supprime pas ton travail. Le bilan distingue ce qui est fluide de ce qui reste à consolider.'}
+          ? 'À chaque exercice, tu écris, testes et soumets sans aide ; les résultats restent masqués jusqu’au bilan. Un dépassement de temps n’efface pas ton travail.'
+          : 'À chaque exercice, tu écris, testes et termines ta tentative, avec aide si besoin ; le bilan pointe tout de suite ce qui est fluide et ce qui reste à consolider.'}
       </p>
       <button className="primary" disabled={busy||data.attempts.some((a:any)=>a.status==='active')}
         onClick={()=>action(async()=>{const d=await api('/sessions',sim&&!isDefault?{kind,profileId:profile.id}:{kind});onStart(d.session.id);})}>
@@ -147,9 +146,14 @@ export function SessionView({session:s,data,busy,action,refresh,Editor,onBack,on
         <p>Non tentés : {report.unattempted.map((id:string)=>data.catalog.find((e:any)=>e.id===id)?.title).join(', ')}.</p>
       )}
       {sim&&report.pressureFailures.length>0&&(
-        <div className="notice">
+        <div className="notice recurring">
           <strong>À reprendre hors pression</strong>
-          <p>{[...new Set(report.pressureFailures)].map((id:any)=>data.skills.find((x:any)=>x.id===id)?.title).join(', ')}.</p>
+          {(report.pressureFailureLessons??[...new Set(report.pressureFailures)].map((id:any)=>({skillId:id,lessonId:null}))).map((f:any)=>(
+            <div key={f.skillId} className="row between">
+              <p><span>{data.skills.find((x:any)=>x.id===f.skillId)?.title??f.skillId}</span></p>
+              {f.lessonId&&onLesson&&<button className="text-button" onClick={()=>onLesson(f.lessonId)}>Revoir la leçon →</button>}
+            </div>
+          ))}
           <p>Ces résultats sont réinjectés dans le même modèle de compétences et dans les prochaines recommandations.</p>
         </div>
       )}

@@ -81,7 +81,7 @@ export function Sidebar({route,go,locked,dueCount,username,canQuit,working}:{rou
     <div className="brand"><img src="/ft_next.svg" alt=""/>Ft_Next<span className="local-tag">LOCAL</span></div>
     <nav aria-label="Navigation principale" className="sidebar-nav">
       {MAIN_PAGES.map(id=><React.Fragment key={id}>
-        <button className="nav-item" aria-current={id==='learn'&&route.page==='learn'?'true':current(route.page===id)} aria-keyshortcuts={keyOf(id)} disabled={locked} onClick={()=>go(goTo(id))}><Icon name={id}/>{PAGE_LABELS[id]}<kbd aria-hidden="true">{keyOf(id)}</kbd></button>
+        <button className="nav-item" aria-current={current(id==='learn'?route.page==='learn':route.page===id)} aria-keyshortcuts={keyOf(id)} disabled={locked} onClick={()=>go(goTo(id))}><Icon name={id}/>{PAGE_LABELS[id]}<kbd aria-hidden="true">{keyOf(id)}</kbd></button>
         {id==='learn'&&route.page==='learn'&&<div className="subnav">
           {MENU.map(group=><React.Fragment key={group.group}>
             <p className="subnav-group">{group.group}</p>

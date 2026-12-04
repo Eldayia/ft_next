@@ -47,10 +47,10 @@ function App(){
     }
   }
 
-  if(user===undefined)return <main className="auth"><img src="/ft_next.svg" width="48"/><p>{error||'Ouverture de Ft_Next…'}</p>{error&&<button className="primary" onClick={retrySession}>Réessayer</button>}</main>;
+  if(user===undefined)return <main className="auth"><img src="/ft_next.svg" width="48" alt=""/><p>{error||'Ouverture de Ft_Next…'}</p>{error&&<button className="primary" onClick={retrySession}>Réessayer</button>}</main>;
 
   if(!user)return <main className="auth"><div className="auth-card">
-    <div className="brand"><img src="/ft_next.svg"/>Ft_Next</div>
+    <div className="brand"><img src="/ft_next.svg" alt=""/>Ft_Next</div>
     <p className="eyebrow">UN EFFORT À LA FOIS</p>
     <h1>Bienvenue.</h1>
     <p>Entre simplement ton blaze. Ton parcours restera enregistré localement sur cet ordinateur.</p>
