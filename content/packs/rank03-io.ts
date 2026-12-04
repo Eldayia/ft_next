@@ -14,10 +14,10 @@ const specs:PublicExamSpec[]=[
 
 type Case={name:string;args?:string[];stdin?:string;expected:string;hidden?:boolean;exitCode?:number;stderr?:TestCase['stderr'];compare?:TestCase['compare']};
 const tc=(items:Case[]):TestCase[]=>items.map(({name,args=[],stdin,expected,hidden=false,exitCode,stderr,compare})=>({name,args,expected,hidden,...(stdin!==undefined?{stdin}:{}),...(exitCode!==undefined?{exitCode}:{}),...(stderr!==undefined?{stderr}:{}),...(compare?{compare}:{})}));
-type Raw=Pick<Exercise,'id'|'statement'|'starter'|'allowedFunctions'|'testCases'|'hints'|'solution'>&{linkFlags?:string[];harness?:string};
+type Raw=Pick<Exercise,'id'|'statement'|'prototype'|'starter'|'allowedFunctions'|'testCases'|'hints'|'solution'>&{linkFlags?:string[];harness?:string};
 function build(raw:Raw):Exercise{
   const s=specs.find(item=>item.id===raw.id)!;
-  return {...raw,prototype:'',harness:raw.harness??'',kind:'program',slug:raw.id,title:s.title,category:s.category,difficulty:s.difficulty,estimatedMinutes:Math.max(5,s.difficulty*6),skills:[s.skillId],prerequisites:[...s.prerequisites],expectedFiles:[raw.id+'.c'],normalTimeTarget:s.difficulty*360,hardTimeTarget:s.difficulty*210,sourceType:'original',source,license:'CC0-1.0 pour le texte, les tests et la solution Ft_Next.',examRelevance:s.importance,version:1,available:true};
+  return {...raw,harness:raw.harness??'',kind:'program',slug:raw.id,title:s.title,category:s.category,difficulty:s.difficulty,estimatedMinutes:Math.max(5,s.difficulty*6),skills:[s.skillId],prerequisites:[...s.prerequisites],expectedFiles:[raw.id+'.c'],normalTimeTarget:s.difficulty*360,hardTimeTarget:s.difficulty*210,sourceType:'original',source,license:'CC0-1.0 pour le texte, les tests et la solution Ft_Next.',examRelevance:s.importance,version:1,available:true};
 }
 
 const starter=(headers:string[])=>headers.map(h=>`#include <${h}>\n`).join('')+'\nint\tmain(int argc, char **argv)\n{\n\t(void)argc;\n\t(void)argv;\n\treturn (0);\n}\n';
@@ -93,6 +93,7 @@ const tspCase=(name:string,points:[number,number][],hidden=true):Case=>({name,st
 const exercises:Exercise[]=[
 build({id:'filter',
  statement:`Écris un programme qui reçoit un et un seul argument s. Il lit l’entrée standard et la recopie sur la sortie standard en remplaçant chaque occurrence de s par autant d’étoiles « * » que s compte de caractères : l’effet est celui de la commande « sed 's/s/***/g' » (avec s littéral). Les occurrences sont cherchées de gauche à droite et ne se chevauchent pas : avec s valant « aa », l’entrée « aaa » devient « **a ». Le reste de l’entrée (retours à la ligne compris) est reproduit tel quel, y compris quand elle ne se termine pas par un retour à la ligne.\n\nExemple : « echo 'abcdefgaaaabcdefabc' | ./filter abc » affiche « ***defgaaa***def*** ».\n\nSi une erreur survient pendant read ou malloc, le programme écrit « Error: » suivi du message d’erreur sur la sortie d’erreur (perror) et retourne 1. S’il est appelé sans argument, avec un argument vide ou avec plusieurs arguments, il retourne 1 (le sujet n’impose aucun texte). L’entrée n’a pas de taille maximale connue et read peut rendre moins d’octets que demandé : une occurrence de s peut donc être coupée entre deux lectures, ce que le correcteur provoque volontairement en limitant chaque read à quelques octets.`,
+ prototype:'int main(int argc, char **argv);',
  starter:starter(['stdlib.h','string.h','stdio.h','unistd.h']),
  allowedFunctions:['read','strlen','malloc','calloc','realloc','free','printf','perror'],
  linkFlags:['-Wl,--wrap=read'],harness:filterHarness,
@@ -198,6 +199,7 @@ int	main(int argc, char **argv)
 `}),
 build({id:'n_queens',
  statement:`Écris un programme qui reçoit un entier N en argument et affiche toutes les solutions du problème des N reines : placer N reines sur un échiquier N × N sans qu’aucune n’en menace une autre (ni même ligne, ni même colonne, ni même diagonale). Les valeurs négatives ne sont pas testées.\n\nUne solution s’affiche sur une ligne, au format « p1 p2 p3 … » : pn est l’indice de ligne (à partir de 0) de la reine de la colonne n, les nombres sont séparés par une espace, la ligne se termine par un retour à la ligne. L’ordre des solutions n’a pas d’importance (la correction trie les lignes avant de comparer). Sans solution (N = 2 ou 3), le programme n’affiche rien.\n\nExemple : « ./n_queens 4 » affiche « 1 3 0 2 » et « 2 0 3 1 » (dans n’importe quel ordre). Code de retour : 0.`,
+ prototype:'int main(int argc, char **argv);',
  starter:starter(['stdlib.h','unistd.h']),
  allowedFunctions:['atoi','fprintf','write'],
  testCases:tc([
@@ -285,6 +287,7 @@ int	main(int argc, char **argv)
 `}),
 build({id:'powerset',
  statement:`Écris un programme qui reçoit en arguments un entier n suivi d’un ensemble d’entiers (au plus 32, éventuellement négatifs ou nuls, sans valeur répétée : les entrées invalides ne sont pas testées). Il affiche tous les sous-ensembles dont la somme des éléments vaut n : un sous-ensemble par ligne, ses éléments séparés par une espace et rangés dans l’ordre des arguments (« 1 2 » est valable si 1 précède 2 dans les arguments, jamais « 2 1 »). Un même sous-ensemble ne doit pas s’afficher deux fois.\n\nL’ordre des lignes est libre (la correction trie les lignes avant de comparer), mais pas l’ordre des éléments d’une ligne. Exemple : « ./powerset 3 1 0 2 4 5 3 » affiche, dans n’importe quel ordre, « 3 », « 0 3 », « 1 2 » et « 1 0 2 ». L’ensemble vide est un sous-ensemble de tout ensemble ; comme les sujets publics divergent sur son affichage, la cible 0 n’est pas testée. En cas d’échec de malloc, le programme se termine avec le code 1. Code de retour : 0 sinon.`,
+ prototype:'int main(int argc, char **argv);',
  starter:starter(['stdio.h','stdlib.h']),
  allowedFunctions:['atoi','printf','malloc','calloc','realloc','free'],
  testCases:tc([
@@ -355,6 +358,7 @@ int	main(int argc, char **argv)
 `}),
 build({id:'rip',
  statement:`Écris un programme qui reçoit un argument composé uniquement de parenthèses « ( » et « ) » (au plus 20). Pour l’équilibrer, il faut en retirer le moins possible. Le programme affiche toutes les chaînes équilibrées obtenues en retirant ce nombre minimal de parenthèses, un résultat par ligne. Une parenthèse retirée est remplacée par une espace : la chaîne garde sa longueur et chaque position retirée donne un résultat différent.\n\nExemples : « () » est déjà équilibrée et s’affiche telle quelle ; pour « (() » il faut retirer une parenthèse, ce qui donne les deux lignes « ␣() » et « (␣) » (␣ représente l’espace). Les sujets publics écrivent les exemples avec des espaces entre les parenthèses pour la lisibilité ; l’argument réel est une chaîne compacte comme « (() ». L’ordre des lignes est libre (la correction trie les lignes avant de comparer). Une chaîne vide et l’absence d’argument ne sont pas testées. Code de retour : 0.`,
+ prototype:'int main(int argc, char **argv);',
  starter:starter(['stdio.h']),
  allowedFunctions:['puts','write'],
  testCases:tc([
@@ -427,6 +431,7 @@ int	main(int argc, char **argv)
 `}),
 build({id:'tsp',
  statement:`Écris un programme qui lit sur l’entrée standard les coordonnées de villes au format « %f, %f\\n » (par exemple « 1, 1 » puis « 0, 1 » sur la ligne suivante) et affiche, avec le format « %.2f » suivi d’un retour à la ligne, la longueur du plus court circuit fermé qui passe une fois par chaque ville avant de revenir à la ville de départ (distances euclidiennes, sqrtf). Il n’y a pas plus de 11 villes. Exemple : les quatre sommets d’un carré de côté 1 donnent « 4.00 ».\n\nDans l’examen, un fichier fourni contient toute la partie fastidieuse (lecture avec getline, fseek et fscanf, main) et il ne reste que la fonction tsp à écrire. Le fichier de départ ci-dessus reprend cette organisation avec la même signature « float tsp(float (*array)[2], ssize_t size) », mais sa lecture ne s’appuie pas sur fseek : ici l’entrée standard est un tube, pas un fichier que l’on peut rembobiner. Le sujet réel indique d’ajouter -lm à la fin de la commande de compilation pour sqrtf ; le correcteur le fait pour toi. Les cas à 0 ville et les erreurs de lecture ne sont pas testés. Code de retour : 0.`,
+ prototype:'int main(void);',
  starter:String.raw`#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

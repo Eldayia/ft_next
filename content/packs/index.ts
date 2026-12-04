@@ -4,6 +4,8 @@ import {rank02Extra} from './rank02-extra.js';
 import {rank03Core} from './rank03-core.js';
 import {rank03Io} from './rank03-io.js';
 import {rank04} from './rank04.js';
+import {piscine} from './piscine.js';
+import {variants} from './variants.js';
 
 // Un pack apporte des exercices sans toucher aux fichiers de base.
 // - specs : entrées PublicExamSpec (compétence `exam.<id>` créée si absente) ;
@@ -17,7 +19,7 @@ export type ContentPack={
   lessonSkillLinks:Record<string,string[]>;
 };
 
-export const contentPacks:ContentPack[]=[rank02Extra,rank03Core,rank03Io,rank04];
+export const contentPacks:ContentPack[]=[rank02Extra,rank03Core,rank03Io,rank04,piscine,variants];
 export const packSpecs:PublicExamSpec[]=contentPacks.flatMap(p=>p.specs);
 export const packExercises:Exercise[]=contentPacks.flatMap(p=>p.exercises);
 export const packLessons:Lesson[]=contentPacks.flatMap(p=>p.lessons);

@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {exercises} from '../content/exercises.js';
 import {skills} from '../content/skills.js';
 import {examPrepAxes,examPrepGroups} from '../content/exam-prep-map.js';
+import {piscine} from '../content/packs/piscine.js';
 
 test('carte de préparation : tous les tags sont déclarés et portés par du contenu disponible',()=>{
   const skillIds=new Set(skills.map(skill=>skill.id));
@@ -36,6 +37,16 @@ test('carte de préparation : les axes Rank 03 regroupent leurs compétences',()
   const byId=new Map(examPrepAxes.map(axis=>[axis.id,axis]));
   for(const id of ['exam.broken_gnl','exam.ft_scanf'])assert.ok(byId.get('stdin-io')?.skillIds.includes(id),id);
   assert.ok(byId.get('backtracking')?.skillIds.includes('exam.permutations'));
+});
+
+test('carte de préparation : les sujets de l’examen final de la Piscine sont rattachés à l’axe texte',()=>{
+  const byId=new Map(examPrepAxes.map(axis=>[axis.id,axis]));
+  for(const id of ['exam.count_alpha','exam.ord_alphlong','exam.str_maxlenoc'])assert.ok(byId.get('text-parsing')?.skillIds.includes(id),id);
+});
+
+test('carte de préparation : chaque exercice du pack Piscine est couvert par au moins un axe',()=>{
+  const groupedIds=new Set(examPrepGroups(exercises).flatMap(group=>group.exercises.map(exercise=>exercise.id)));
+  for(const exercise of piscine.exercises)assert.ok(groupedIds.has(exercise.id),exercise.id+': aucun axe de préparation C ne le couvre');
 });
 
 test('workspace accepte les exports Ft_Next et legacy sans condition de prérequis pour les modes',()=>{

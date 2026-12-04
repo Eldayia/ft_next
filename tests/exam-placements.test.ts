@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {exercises} from '../content/exercises.js';
 import {baseExamPlacements,placementsFor,exerciseKind} from '../content/exam-placements.js';
+import {lessonForSkills} from '../content/lessons.js';
 import {packExercises} from '../content/packs/index.js';
 
 const SAFE=/^[a-z0-9_]{1,64}(\.c)?$/;
@@ -59,6 +60,50 @@ test('Rank 02 : les 57 sujets du pool actuel ont un placement rank02 current au 
   }
   const current=exercises.filter(e=>e.exam?.some(p=>p.track==='rank02'&&p.pool==='current'));
   assert.deepEqual(current.map(e=>e.id).sort(),[...all].sort());
+});
+
+test('Piscine : 56 sujets sur 4 niveaux, dont 42 partagés avec le Rank 02 sans perdre leur placement',()=>{
+  // Sujets propres à la Piscine dans le pack content/packs/piscine.ts : placement unique, rien côté Rank 02.
+  const own=new Set(['count_alpha','ord_alphlong','str_maxlenoc']);
+  const levels:Record<number,string[]>={
+    1:['aff_a','ft_countdown','hello','maff_alpha','aff_first_param','aff_last_param','maff_revalpha','only_a','only_z','aff_z','ft_print_numbers'],
+    2:['first_word','fizzbuzz','ft_putstr','ft_strcpy','ft_strlen','ft_swap','repeat_alpha','rev_print','rot_13','rotone','search_and_replace','ulstr'],
+    3:['alpha_mirror','count_alpha','do_op','ft_atoi','ft_strcmp','ft_strdup','ft_strrev','inter','is_power_of_2','last_word','max','ord_alphlong','print_bits','reverse_bits','str_maxlenoc','swap_bits','union','wdmatch'],
+    4:['add_prime_sum','epur_str','expand_str','ft_atoi_base','ft_list_size','ft_range','ft_rrange','hidenp','lcm','paramsum','pgcd','print_hex','rstr_capitalizer','str_capitalizer','tab_mult']
+  };
+  const all=Object.values(levels).flat();
+  assert.equal(all.length,56);
+  assert.equal(new Set(all).size,56);
+  // Niveau 1 et pack : sujets propres à la Piscine. Niveaux 2 à 4 : le placement Rank 02 reste en tête, un niveau en dessous.
+  for(const [level,ids] of Object.entries(levels))for(const id of ids){
+    const e=exercises.find(item=>item.id===id);
+    assert.ok(e,'sujet Piscine manquant : '+id);
+    assert.deepEqual(e.exam,level==='1'||own.has(id)?[{track:'piscine',level:Number(level),pool:'current'}]:[{track:'rank02',level:Number(level)-1,pool:'current'},{track:'piscine',level:Number(level),pool:'current'}],id);
+  }
+  // Aucun autre sujet en Piscine, un seul niveau par sujet, rien au-delà du niveau 4.
+  const byLevel:Record<number,string[]>={};
+  for(const e of exercises)for(const p of e.exam??[])if(p.track==='piscine')(byLevel[p.level]??=[]).push(e.id);
+  assert.deepEqual(Object.keys(byLevel),['1','2','3','4']);
+  for(const [level,ids] of Object.entries(levels))assert.deepEqual([...(byLevel[Number(level)]??[])].sort(),[...ids].sort(),'niveau Piscine '+level);
+});
+
+test('Piscine (pack) : sujets de l’ancien examen final, placés par le pack et rattachés à une leçon',()=>{
+  const expected:Record<string,{allowed:string[];lesson:string}>={
+    count_alpha:{allowed:['write','printf'],lesson:'char-sets'},
+    ord_alphlong:{allowed:['write','malloc','free'],lesson:'words'},
+    str_maxlenoc:{allowed:['write','malloc','free'],lesson:'char-sets'}
+  };
+  for(const [id,wanted] of Object.entries(expected)){
+    const e=packExercises.find(item=>item.id===id);
+    assert.ok(e,id);
+    assert.equal(exerciseKind(e),'program',id);
+    assert.deepEqual(e.exam,[{track:'piscine',level:3,pool:'current'}],id);
+    assert.ok(!baseExamPlacements[id],id+' : placé par le pack, pas par la table de base');
+    assert.deepEqual(e.allowedFunctions,wanted.allowed,id);
+    assert.ok(e.testCases.some(t=>t.hidden)&&e.testCases.some(t=>!t.hidden),id+' : tests visibles et cachés');
+    assert.equal(e.hints.length,4,id);
+    assert.equal(lessonForSkills(e.skills)?.id,wanted.lesson,id+' : leçon');
+  }
 });
 
 test('Rank 04 (lot F) : placements des sujets de processus et d’analyse',()=>{
