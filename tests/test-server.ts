@@ -31,9 +31,14 @@ export async function startTestServer(options:TestServerOptions={}):Promise<Test
     portServer=undefined;
     const base=`http://127.0.0.1:${port}`;
     const output:string[]=[];
+    // Hermeticite : aucun serveur de test n'interroge GitHub (FT_NEXT_UPDATE_CHECK=0).
+    // Une release publiee plus recente que package.json ferait apparaitre la notice de mise
+    // a jour, placee en position fixe au-dessus de l'UI, et les clics des scenarios seraient
+    // interceptes. Les scenarios qui testent cette notice mockent /api/updates cote navigateur
+    // (page.route), donc restent independants de ce reglage.
     child=spawn(process.execPath,['--import','tsx','src/server/index.ts'],{
       cwd:root,
-      env:{...env,FT_NEXT_DB_PATH:dbPath,NEXT_PORT:String(port),FT_NEXT_WORKSPACE_DIR:workspaceDir,FT_NEXT_EDITOR_CONFIG:editorConfig},
+      env:{...env,FT_NEXT_DB_PATH:dbPath,NEXT_PORT:String(port),FT_NEXT_WORKSPACE_DIR:workspaceDir,FT_NEXT_EDITOR_CONFIG:editorConfig,FT_NEXT_UPDATE_CHECK:'0'},
       stdio:['ignore','pipe','pipe'],
     });
     child.stdout?.on('data',b=>output.push(b.toString()));
