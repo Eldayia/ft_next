@@ -1,6 +1,9 @@
-import test from 'node:test';
+import test, {type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp, mkdir, writeFile, readFile, rm, copyFile, rename, lstat, chmod, open, realpath} from 'node:fs/promises';
+import fsPromises from 'node:fs/promises';
+import {type PathLike} from 'node:fs';
+import {mkdtemp, mkdir, writeFile, readFile, rm, copyFile, rename, readdir, lstat, chmod, open, realpath} from 'node:fs/promises';
+import timersPromises from 'node:timers/promises';
 import path from 'node:path';
 import {tmpdir} from 'node:os';
 import childProcess, {spawn} from 'node:child_process';
@@ -13,7 +16,8 @@ import {createUpdateBundle} from '../scripts/update-bundle.mjs';
 import {rewriteUpdateBundle, writeProductionFixture} from './update-fixture';
 import {SERVICE_FILES, serviceFingerprint, createUpdateJob, updateUpdateJob, abandonUpdateJob,
   stageUpdateJob, readUpdateJob, updatePaths, prepareUpdateHandoff, cancelUpdateHandoff,
-  applyStagedUpdate, recoverPendingUpdate, atomicJSON, acquireHelperLock, readActiveUpdateJob, startUpdatedSupervisor} from '../scripts/update-core.mjs';
+  applyStagedUpdate, recoverPendingUpdate, atomicJSON, acquireHelperLock, readActiveUpdateJob, startUpdatedSupervisor,
+  renameWithRetry} from '../scripts/update-core.mjs';
 
 const platform = process.platform === 'win32' ? 'win32-x64' : process.platform === 'darwin' ? 'darwin-arm64' : 'linux-x64';
 // The scratch parent must be the resolved real directory: macOS exposes its
@@ -37,7 +41,7 @@ async function app(root: string, version: string) {
     await file(root, name, `${version}\n`);
   await file(root, platform === 'win32-x64' ? 'runtime/node.exe' : 'runtime/bin/node', version);
   await file(root, 'package.json', JSON.stringify({name: 'ft_next', version, type: 'module'}));
-  await file(root, 'release.json', JSON.stringify({name: 'Ft_Next', version, platform, node: 'v22.23.5', updaterProtocol: 1,
+  await file(root, 'release.json', JSON.stringify({name: 'Ft_Next', version, platform, node: 'v26.14.0', updaterProtocol: 1,
     stateCompatibility: 1, serviceFingerprint: await serviceFingerprint(root)}));
 }
 async function fixture() {
@@ -322,6 +326,166 @@ test('invalid recovery paths and a live helper lock are refused', async () => {
     await assert.rejects(recoverPendingUpdate(f.root), /INVALID_JOB_ID/);
     await preserved(f.root);
   } finally { await rm(f.directory, {recursive: true, force: true}); }
+});
+
+// Windows refuses a rename with EPERM/EBUSY while an antivirus or a concurrent reader holds the file
+// without FILE_SHARE_DELETE (CI run 47397150972: helper-fixture.log, atomicJSON). The refusal is
+// reproduced on every platform by failing the rename itself.
+function renameRefusal(code: string, source: unknown, destination: unknown) {
+  return Object.assign(new Error(`${code}: operation not permitted, rename '${source}' -> '${destination}'`),
+    {code, errno: -4048, syscall: 'rename'});
+}
+// update-core.mjs binds the builtin rename and timer live: swapping them on the CommonJS module and
+// calling syncBuiltinESMExports() reaches that binding, exactly like the spawn mock above. Waits are
+// not slept: the budget is asserted on the requested delays and on renameWithRetry itself.
+async function withRefusedRenames<T>(t: TestContext, refuse: (source: string, destination: string) => string | false,
+  run: (renames: Array<[string, string]>, waits: number[]) => Promise<T>): Promise<T> {
+  const realRename = fsPromises.rename, realSleep = timersPromises.setTimeout;
+  const renames: Array<[string, string]> = [], waits: number[] = [];
+  t.mock.method(fsPromises, 'rename', async (source: PathLike, destination: PathLike) => {
+    const pair: [string, string] = [String(source), String(destination)];
+    renames.push(pair);
+    const code = refuse(pair[0], pair[1]);
+    if (code) throw renameRefusal(code, source, destination);
+    return realRename(source, destination);
+  });
+  t.mock.method(timersPromises, 'setTimeout', async (ms: number) => { waits.push(ms); return realSleep(0); });
+  syncBuiltinESMExports();
+  try { return await run(renames, waits); }
+  finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+}
+async function leftoverTemporaryFiles(directory: string): Promise<string[]> {
+  const found: string[] = [];
+  for (const entry of await readdir(directory, {withFileTypes: true})) {
+    const full = path.join(directory, entry.name);
+    if (entry.isDirectory()) found.push(...await leftoverTemporaryFiles(full));
+    else if (entry.name.endsWith('.tmp')) found.push(full);
+  }
+  return found;
+}
+test('renameWithRetry retries only Windows-transient refusals and stays within a bounded budget', async () => {
+  const refusal = (code: string) => renameRefusal(code, 'job.json.0297fc7d5c6dddcb.tmp', 'job.json');
+  const transient = ['EPERM', 'EBUSY', 'EACCES'];
+  // N refusals then success: one rename per attempt, one delay between attempts only.
+  for (const codes of [['EPERM'], ['EPERM', 'EPERM'], transient]) {
+    const attempts: Array<[string, string]> = [], waits: number[] = [];
+    await renameWithRetry(async (source, destination) => {
+      attempts.push([source, destination]);
+      if (attempts.length <= codes.length) throw refusal(codes[attempts.length - 1]);
+    }, 'job.json.tmp', 'job.json', {attempts: 10, delayMs: 5, sleep: async ms => { waits.push(ms); }});
+    assert.deepEqual(attempts, Array.from({length: codes.length + 1}, () => ['job.json.tmp', 'job.json']));
+    assert.deepEqual(waits, Array.from({length: codes.length}, () => 5));
+  }
+  // A persistent refusal stops after exactly `attempts` renames, without a trailing delay, and
+  // rethrows the last error itself.
+  for (const code of transient) {
+    const thrown: Error[] = [], waits: number[] = [];
+    await assert.rejects(renameWithRetry(async () => { thrown.push(refusal(code)); throw thrown.at(-1); },
+      'job.json.tmp', 'job.json', {attempts: 4, delayMs: 5, sleep: async ms => { waits.push(ms); }}),
+      error => error === thrown.at(-1));
+    assert.equal(thrown.length, 4); assert.deepEqual(waits, [5, 5, 5]);
+  }
+  // Any other error is final: one rename, no delay.
+  for (const failure of [refusal('ENOENT'), refusal('ENOSPC'), new Error('no code')]) {
+    let attempts = 0; const waits: number[] = [];
+    await assert.rejects(renameWithRetry(async () => { attempts++; throw failure; },
+      'job.json.tmp', 'job.json', {attempts: 4, delayMs: 5, sleep: async ms => { waits.push(ms); }}),
+      error => error === failure);
+    assert.equal(attempts, 1); assert.deepEqual(waits, []);
+  }
+  // Default policy: bounded attempts, at most 3 s of waiting, real delays between attempts.
+  {
+    let attempts = 0, waited = 0;
+    await assert.rejects(renameWithRetry(async () => { attempts++; throw refusal('EPERM'); }, 'job.json.tmp', 'job.json',
+      {sleep: async ms => { waited += ms; }}), {code: 'EPERM'});
+    assert.ok(attempts >= 2 && attempts <= 100, `${attempts} attempts`);
+    assert.ok(waited > 0 && waited <= 3000, `${waited} ms of waiting`);
+    const started = Date.now();
+    await assert.rejects(renameWithRetry(async () => { throw refusal('EPERM'); }, 'job.json.tmp', 'job.json',
+      {attempts: 3, delayMs: 10}), {code: 'EPERM'});
+    assert.ok(Date.now() - started >= 20, 'the default sleep really waits between attempts');
+  }
+});
+test('atomicJSON survives transient rename refusals without a partial, stale or leftover file', async t => {
+  const directory = await temp(), file = path.join(directory, 'job.json');
+  const intact = async () => {
+    assert.deepEqual(await readdir(directory), ['job.json'], 'no temporary file is left behind');
+    if (process.platform !== 'win32') assert.equal((await lstat(file)).mode & 0o777, 0o600, 'the 0o600 temporary mode survives the rename');
+  };
+  try {
+    await writeFile(file, JSON.stringify({phase: 'draining'}) + '\n');
+    const before = await lstat(file);
+    // The CI failure: the helper records SUPERVISOR_EXIT_TIMEOUT while the journal is being read.
+    let refusals = 2;
+    await withRefusedRenames(t, () => refusals-- > 0 ? 'EPERM' : false, async (renames, waits) => {
+      await atomicJSON(file, {phase: 'draining', errorCode: 'SUPERVISOR_EXIT_TIMEOUT'});
+      assert.equal(renames.length, 3, 'the rename is retried');
+      assert.ok(renames.every(([source, destination]) => destination === file && source === renames[0][0]),
+        'the same written temporary is renamed again');
+      assert.equal(waits.length, renames.length - 1); assert.ok(waits.every(ms => ms > 0));
+    });
+    assert.equal(await readFile(file, 'utf8'), JSON.stringify({phase: 'draining', errorCode: 'SUPERVISOR_EXIT_TIMEOUT'}) + '\n');
+    if (process.platform !== 'win32') assert.notEqual((await lstat(file)).ino, before.ino, 'replaced by the temporary, never rewritten');
+    await intact();
+    // A persistent refusal exhausts the budget, rethrows the last error, and leaves the destination
+    // and its directory exactly as they were.
+    const kept = await lstat(file), content = await readFile(file, 'utf8');
+    await withRefusedRenames(t, () => 'EPERM', async (renames, waits) => {
+      await assert.rejects(atomicJSON(file, {phase: 'switching'}), {code: 'EPERM', syscall: 'rename'});
+      assert.ok(renames.length >= 2 && renames.length <= 100, `${renames.length} attempts`);
+      assert.equal(waits.length, renames.length - 1, 'no wait after the last attempt');
+      assert.ok(waits.reduce((sum, ms) => sum + ms, 0) <= 3000, 'bounded budget');
+    });
+    const after = await lstat(file);
+    assert.equal(await readFile(file, 'utf8'), content, 'never a partial write');
+    assert.deepEqual([after.ino, after.size, after.mtimeMs], [kept.ino, kept.size, kept.mtimeMs], 'destination untouched');
+    await intact();
+    // A non-transient error fails fast, with the same cleanup.
+    await withRefusedRenames(t, () => 'ENOENT', async (renames, waits) => {
+      await assert.rejects(atomicJSON(file, {phase: 'failed'}), {code: 'ENOENT'});
+      assert.equal(renames.length, 1); assert.deepEqual(waits, []);
+    });
+    assert.equal(await readFile(file, 'utf8'), content);
+    await intact();
+  } finally { await rm(directory, {recursive: true, force: true}); }
+});
+test('handoff, apply and rollback complete when every one of their atomic renames is refused once', async t => {
+  for (const healthy of [true, false]) await t.test(healthy ? 'commit' : 'rollback', async t => {
+    const f = await fixture(), p = updatePaths(f.root, f.jobId);
+    try {
+      await stageUpdateJob({installRoot: f.root, jobId: f.jobId});
+      // Every rename operation (rescue runtime, journal and marker writes, managed paths) is refused
+      // on its first attempt, cycling through the transient codes, then must succeed on its retry.
+      const codes = ['EPERM', 'EBUSY', 'EACCES']; let next = 0, pending = true;
+      let renames: Array<[string, string]> = [];
+      await withRefusedRenames(t, () => {
+        if (!pending) { pending = true; return false; }
+        pending = false; return codes[next++ % codes.length];
+      }, async attempted => {
+        renames = attempted;
+        await prepareUpdateHandoff(f.root, f.jobId);
+        const applying = applyStagedUpdate({installRoot: f.root, jobId: f.jobId, startAndCheck: async () => {
+          if (!healthy) throw new Error('health failed');
+          return {healthy: true};
+        }});
+        if (healthy) assert.equal((await applying).phase, 'committed');
+        else await assert.rejects(applying, /health failed/);
+      });
+      assert.equal((await readUpdateJob(f.root, f.jobId)).phase, healthy ? 'committed' : 'rolled-back');
+      assert.equal(JSON.parse(await readFile(path.join(f.root, 'package.json'), 'utf8')).version, healthy ? '0.2.0' : '0.1.0');
+      assert.equal(await readFile(path.join(f.root, 'NODE-LICENSE'), 'utf8'), `${healthy ? '0.2.0' : '0.1.0'}\n`);
+      await preserved(f.root);
+      await assert.rejects(lstat(p.recovery), {code: 'ENOENT'});
+      assert.deepEqual(await leftoverTemporaryFiles(path.join(f.root, '.local')), []);
+      // Each operation is exactly one refused attempt followed by the same rename succeeding.
+      assert.ok(renames.length >= 10, `${renames.length} rename attempts`);
+      assert.equal(renames.length % 2, 0);
+      for (let i = 0; i < renames.length; i += 2) assert.deepEqual(renames[i], renames[i + 1]);
+      const retried = new Set(renames.filter((_, i) => i % 2 === 0).map(([, destination]) => destination));
+      for (const expected of [p.rescueNode, p.recovery, p.journal, path.join(p.backupRoot, 'package.json'), path.join(f.root, 'package.json')])
+        assert.ok(retried.has(expected), `${expected} must be retried`);
+    } finally { await rm(f.directory, {recursive: true, force: true}); }
+  });
 });
 
 // This is a fixture application, NOT a production bypass. It is supplied as the

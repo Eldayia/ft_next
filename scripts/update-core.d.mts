@@ -6,6 +6,8 @@ export const SERVICE_FILES: readonly string[];
 export const UPDATE_PHASES: readonly UpdatePhase[];
 export function assertJobId(id: unknown): asserts id is string;
 export function updatePaths(installRoot: string, jobId: string): {root: string; local: string; updates: string; directory: string; archivePath: string; stageRoot: string; backupRoot: string; journal: string; active: string; recovery: string; helperRoot: string; rescueNode: string};
+/** Retries a rename refused with EPERM, EBUSY or EACCES within a bounded budget (default 30 attempts, at most 2.9 s of waiting), then rethrows the last error. Other codes never retry. */
+export function renameWithRetry(renameFile: (source: string, destination: string) => Promise<void>, source: string, destination: string, options?: {attempts?: number; delayMs?: number; sleep?: (ms: number) => Promise<unknown>}): Promise<void>;
 export function atomicJSON(file: string, value: unknown): Promise<void>;
 export function acquireHelperLock(installRoot: string): Promise<() => Promise<void>>;
 export function acquireInstallationProcessLock(installRoot: string, kind: 'supervisor' | 'updater'): Promise<() => Promise<void>>;

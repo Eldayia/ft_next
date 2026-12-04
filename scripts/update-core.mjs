@@ -45,6 +45,24 @@ async function readJSON(file) {
   if ((await regular(file)).size > 256 * 1024) throw new Error('METADATA_TOO_LARGE');
   return JSON.parse(await readFile(file, 'utf8'));
 }
+// Windows can refuse a rename for an instant (EPERM/EBUSY/EACCES) while another
+// process holds the source or destination without FILE_SHARE_DELETE: an antivirus
+// scanning the freshly written temporary file, a concurrent reader of the journal.
+// Retry within a bounded budget (30 attempts, at most 2.9 s of waiting), then
+// surface the last error so the caller's own cleanup still runs. Other codes
+// never retry.
+export async function renameWithRetry(renameFile, source, destination, {attempts = 30, delayMs = 100, sleep = delay} = {}) {
+  let last;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    if (attempt > 1) await sleep(delayMs);
+    try { return await renameFile(source, destination); }
+    catch (error) {
+      if (!['EPERM', 'EBUSY', 'EACCES'].includes(error?.code)) throw error;
+      last = error;
+    }
+  }
+  throw last ?? new Error('INVALID_RETRY_POLICY');
+}
 export async function atomicJSON(file, value) {
   await assertDirectoryTree(path.dirname(file));
   if (await exists(file)) await regular(file);
@@ -52,7 +70,7 @@ export async function atomicJSON(file, value) {
   const handle = await open(temporary, 'wx', 0o600);
   try { await handle.writeFile(JSON.stringify(value) + '\n'); await handle.sync(); }
   finally { await handle.close(); }
-  try { await rename(temporary, file); }
+  try { await renameWithRetry(rename, temporary, file); }
   catch (error) { await rm(temporary, {force: true}); throw error; }
   // Flush directory entries where supported. Windows does not permit opening directories this way.
   if (process.platform !== 'win32') {
@@ -352,7 +370,7 @@ export async function prepareUpdateHandoff(installRoot, jobId) {
   await copyFile(process.execPath, temporary);
   await chmod(temporary, 0o700);
   if (await exists(p.rescueNode)) await regular(p.rescueNode);
-  await rename(temporary, p.rescueNode);
+  await renameWithRetry(rename, temporary, p.rescueNode);
   // Recovery marker exists before any shutdown or mutation of managed files.
   await atomicJSON(p.recovery, {schema: 1, jobId});
   await atomicJSON(p.journal, {...job, phase: 'draining'});
@@ -378,22 +396,11 @@ async function safeManaged(p, base, name) {
   return target;
 }
 async function durableRename(source, destination) {
-  let last;
-  for (let i = 0; i < 30; i++) {
-    try {
-      await rename(source, destination);
-      if (process.platform !== 'win32') for (const parent of new Set([path.dirname(source), path.dirname(destination)])) {
-        const directory = await open(parent, 'r');
-        try { await directory.sync(); } finally { await directory.close(); }
-      }
-      return;
-    }
-    catch (error) {
-      if (!['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error;
-      last = error; await delay(100);
-    }
+  await renameWithRetry(rename, source, destination);
+  if (process.platform !== 'win32') for (const parent of new Set([path.dirname(source), path.dirname(destination)])) {
+    const directory = await open(parent, 'r');
+    try { await directory.sync(); } finally { await directory.close(); }
   }
-  throw last;
 }
 async function clearRecovery(p, jobId) {
   let hasMarker = false;
