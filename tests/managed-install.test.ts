@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -206,6 +206,133 @@ test('checkout Git source/cible refusé, y compris fichier .git de worktree et a
   await assert.rejects(installManaged({
     source, target: path.join(checkout, 'nested', 'app'), platform: 'linux-x64', shortcuts: false,
   }), /Checkout Git refusé/);
+  await assert.rejects(lstat(target), { code: 'ENOENT' });
+});
+
+test('home lui-même dépôt Git (dotfiles) : installation dans ~/.local/share acceptée, .git de home intact', async t => {
+  const { source, temporary } = await fixture(t);
+  const home = path.join(temporary, 'home dotfiles');
+  await mkdir(home, { recursive: true });
+  await writeFile(path.join(home, '.git'), 'gitdir: /home/user/.dotfiles');
+  const target = path.join(home, '.local', 'share', 'ft_next');
+  const result = await installManaged({ source, target, platform: 'linux-x64', shortcuts: false, home });
+  await assertSameDirectory(result.target, target);
+  assert.equal(await readFile(path.join(target, 'dist/index.html'), 'utf8'), '<html>préconstruit</html>');
+  assert.equal(await readFile(path.join(home, '.git'), 'utf8'), 'gitdir: /home/user/.dotfiles');
+});
+
+test('home lien symbolique (NFS) vers un dépôt dotfiles : frontière canonique, installation dans ~/.local/share acceptée', async t => {
+  const { source, temporary } = await fixture(t);
+  const realhome = path.join(temporary, 'vrai home');
+  await mkdir(realhome, { recursive: true });
+  await writeFile(path.join(realhome, '.git'), 'gitdir: /home/user/.dotfiles');
+  const linkedhome = path.join(temporary, 'lien home');
+  await symlink(realhome, linkedhome, process.platform === 'win32' ? 'junction' : 'dir');
+  // A real caller passes $HOME as the symlink, never its resolved target.
+  const target = path.join(linkedhome, '.local', 'share', 'ft_next');
+  const result = await installManaged({ source, target, platform: 'linux-x64', shortcuts: false, home: linkedhome });
+  await assertSameDirectory(result.target, target);
+  assert.equal(result.target, await realpath(path.join(realhome, '.local', 'share', 'ft_next')));
+  assert.equal(await readFile(path.join(result.target, 'dist/index.html'), 'utf8'), '<html>préconstruit</html>');
+  assert.equal(await readFile(path.join(realhome, '.git'), 'utf8'), 'gitdir: /home/user/.dotfiles');
+});
+
+test('checkout Git strictement sous home toujours refusé, même si home est un dépôt dotfiles', async t => {
+  const { source, temporary } = await fixture(t);
+  const home = path.join(temporary, 'home dotfiles');
+  await mkdir(home, { recursive: true });
+  await writeFile(path.join(home, '.git'), 'gitdir: /home/user/.dotfiles');
+  const checkout = path.join(home, 'projets');
+  await mkdir(path.join(checkout, '.git'), { recursive: true });
+  // The refusal names the checkout below home, never home itself.
+  await assert.rejects(installManaged({
+    source, target: path.join(checkout, 'clone', 'ft_next'), platform: 'linux-x64', shortcuts: false, home,
+  }), /Checkout Git refusé : .*projets\. Utiliser/);
+  await assert.rejects(lstat(path.join(checkout, 'clone')), { code: 'ENOENT' });
+});
+
+test('home explicite appliqué aussi au contrôle de la source : payload extrait sous home dotfiles accepté (in-process)', async t => {
+  const { source, temporary } = await fixture(t);
+  const home = path.join(temporary, 'home dotfiles');
+  await mkdir(path.join(home, 'Téléchargements'), { recursive: true });
+  await writeFile(path.join(home, '.git'), 'gitdir: /home/user/.dotfiles');
+  // Same field scenario as the CLI test below, through the programmatic entry
+  // point: the source check must honour options.home like the target check.
+  const downloaded = path.join(home, 'Téléchargements', 'payload');
+  await rename(source, downloaded);
+  const target = path.join(home, '.local', 'share', 'ft_next');
+  const result = await installManaged({ source: downloaded, target, platform: 'linux-x64', shortcuts: false, home });
+  await assertSameDirectory(result.target, target);
+  assert.equal(await readFile(path.join(target, 'dist/index.html'), 'utf8'), '<html>préconstruit</html>');
+  assert.equal(await readFile(path.join(home, '.git'), 'utf8'), 'gitdir: /home/user/.dotfiles');
+});
+
+test('source égale à home lui-même dépôt Git (dotfiles) : toujours refusée, la frontière n’épargne que ses ancêtres stricts', async t => {
+  const { source, target, temporary } = await fixture(t);
+  const home = path.join(temporary, 'home dotfiles');
+  await rename(source, home);
+  await writeFile(path.join(home, '.git'), 'gitdir: /home/user/.dotfiles');
+  // The refusal names home itself: the start is always probed, only its strict
+  // ancestors at or above home are skipped.
+  await assert.rejects(installManaged({ source: home, target, platform: 'linux-x64', shortcuts: false, home }),
+    /Checkout Git refusé : .*home dotfiles\. Utiliser/);
+  await assert.rejects(lstat(target), { code: 'ENOENT' });
+  assert.equal(await readFile(path.join(home, '.git'), 'utf8'), 'gitdir: /home/user/.dotfiles');
+});
+
+test('CLI avec HOME dépôt Git (dotfiles) : payload extrait sous HOME accepté comme source, checkout strictement dessous refusé', async t => {
+  const platform = `${process.platform}-${process.arch}`;
+  if (!['linux-x64', 'win32-x64', 'darwin-arm64'].includes(platform)) return t.skip('host unsupported');
+  const { source, temporary } = await fixture(t, platform);
+  const home = path.join(temporary, 'home dotfiles');
+  await mkdir(home, { recursive: true });
+  await writeFile(path.join(home, '.git'), 'gitdir: /home/user/.dotfiles');
+  const localAppData = path.join(home, 'Local');
+  const run = (...args: string[]) => spawnSync(process.execPath, [
+    fileURLToPath(moduleUrl), ...args,
+  ], {
+    encoding: 'utf8', timeout: 15000,
+    env: { ...process.env, HOME: home, USERPROFILE: home, PATH: '', LOCALAPPDATA: localAppData },
+  });
+  // Field scenario: payload extracted below home (e.g. ~/Downloads), default target.
+  const downloaded = path.join(home, 'Téléchargements', 'payload');
+  await mkdir(path.dirname(downloaded), { recursive: true });
+  await rename(source, downloaded);
+  const installed = run('--source', downloaded, '--no-shortcuts');
+  assert.equal(installed.status, 0, installed.stderr);
+  assert.match(installed.stdout, /Ft_Next installé/);
+  const target = defaultInstallTarget(platform, { LOCALAPPDATA: localAppData }, home);
+  assert.equal(await readFile(path.join(target, 'dist/index.html'), 'utf8'), '<html>préconstruit</html>');
+  assert.equal(await readFile(path.join(home, '.git'), 'utf8'), 'gitdir: /home/user/.dotfiles');
+  // Same boundary for the source: a checkout strictly below home is still refused.
+  const checkout = path.join(home, 'projets');
+  await mkdir(path.join(checkout, '.git'), { recursive: true });
+  await rename(downloaded, path.join(checkout, 'payload'));
+  const other = path.join(home, 'ailleurs', 'ft_next');
+  const refused = run('--source', path.join(checkout, 'payload'), '--target', other, '--no-shortcuts');
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /Checkout Git refusé/);
+  await assert.rejects(lstat(path.join(home, 'ailleurs')), { code: 'ENOENT' });
+});
+
+test('HOME vide (frontière dégénérée résolue au cwd) : frontière ignorée, un checkout englobant reste refusé', { skip: process.platform === 'win32' }, async t => {
+  const platform = `${process.platform}-${process.arch}`;
+  if (!['linux-x64', 'win32-x64', 'darwin-arm64'].includes(platform)) return t.skip('host unsupported');
+  const { source, temporary } = await fixture(t, platform);
+  const checkout = path.join(temporary, 'checkout');
+  await mkdir(path.join(checkout, 'sous-dossier'), { recursive: true });
+  await writeFile(path.join(checkout, '.git'), 'gitdir: /some/worktree');
+  // $HOME='' makes os.homedir() return '' which resolves to the cwd: without the
+  // degenerate-boundary guard the walk would stop there, before any probe.
+  const target = path.join(checkout, 'sous-dossier', 'ft_next');
+  const refused = spawnSync(process.execPath, [
+    fileURLToPath(moduleUrl), '--source', source, '--target', target, '--no-shortcuts',
+  ], {
+    cwd: path.join(checkout, 'sous-dossier'), encoding: 'utf8', timeout: 15000,
+    env: { ...process.env, HOME: '', PATH: '' },
+  });
+  assert.equal(refused.status, 1, refused.stderr + refused.stdout);
+  assert.match(refused.stderr, /Checkout Git refusé : .*checkout\. Utiliser/);
   await assert.rejects(lstat(target), { code: 'ENOENT' });
 });
 

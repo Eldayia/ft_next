@@ -95,9 +95,12 @@ restent valables).
 
 **Installation neuve uniquement :** une cible déjà existante, même vide, est
 refusée ; une installation active ne peut pas être écrasée et les checkouts Git
-sont refusés. Les scripts ne suppriment ni `.local/` ni les volumes Podman.
-Ne pas supprimer le dossier historique, changer sa destination ou déplacer sa
-racine pour contourner ce refus.
+sont refusés. Seule exception : un `$HOME` lui-même versionné dans Git (setup
+dotfiles) ne bloque pas, la vérification ne parcourant que le répertoire
+d'installation et ses ancêtres strictement sous le home ; un vrai checkout
+situé sous le home reste refusé. Les scripts ne suppriment ni `.local/` ni les
+volumes Podman. Ne pas supprimer le dossier historique, changer sa destination
+ou déplacer sa racine pour contourner ce refus.
 
 ## Anciennes installations et checkout source
 

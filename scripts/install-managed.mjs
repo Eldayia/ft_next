@@ -46,11 +46,21 @@ async function canonical(file) {
   }
 }
 
-async function refuseCheckout(directory) {
-  for (let current = directory; ; current = path.dirname(current)) {
-    if (await exists(path.join(current, '.git')))
+// The start and its ancestors strictly below home are checked: a home managed
+// itself as a Git repository (dotfiles) must not block ~/.local/share, yet
+// --source $HOME stays refused. Walked paths are canonical ($HOME may be a link).
+// A degenerate boundary ($HOME='' resolving to the cwd, or the filesystem root)
+// would silently neutralize the guard: it is ignored, walking up to the root.
+async function refuseCheckout(directory, home = os.homedir()) {
+  let limit = home ? await canonical(home) : undefined;
+  if (!limit || path.parse(limit).root === limit) limit = undefined;
+  const start = await canonical(directory);
+  for (let current = start; ; current = path.dirname(current)) {
+    // The start itself is always probed; only its strict ancestors at or above
+    // home are skipped.
+    if ((current === start || current !== limit) && await exists(path.join(current, '.git')))
       throw new Error(`Checkout Git refusé : ${current}. Utiliser le payload officiel préconstruit, pas les sources.`);
-    if (path.dirname(current) === current) break;
+    if (current === limit || path.dirname(current) === current) return;
   }
 }
 
@@ -68,8 +78,8 @@ function isManaged(relative) {
     (directories.has(parts[0]) || (parts.length === 1 && files.has(parts[0])));
 }
 
-async function validatePayload(source, platform) {
-  await refuseCheckout(source);
+async function validatePayload(source, platform, home) {
+  await refuseCheckout(source, home);
   let release;
   try { release = JSON.parse(await readFile(path.join(source, 'release.json'), 'utf8')); } catch {
     throw new Error('Payload préconstruit incomplet : release.json absent ou invalide.');
@@ -320,7 +330,7 @@ export async function installManaged(options) {
   const target = await canonical(requestedTarget);
   if (contains(source, target) || contains(target, source))
     throw new Error('Source et cible identiques ou recouvrantes : installation refusée (y compris liens symboliques).');
-  await refuseCheckout(path.dirname(target));
+  await refuseCheckout(path.dirname(target), options.home ?? os.homedir());
   if (await exists(requestedTarget))
     throw new Error(
       `Cible existante refusée : ${requestedTarget}. Ne pas déplacer cette racine ni supprimer .local ou les volumes Podman. ` +
@@ -329,7 +339,7 @@ export async function installManaged(options) {
       'en place compatible avec le verrou de l’updater (non fournie par cet installateur). ' +
       'Pour une installation déjà gérée : utiliser sa mise à jour intégrée. Aucun fichier existant n’a été modifié.',
     );
-  await validatePayload(source, platform);
+  await validatePayload(source, platform, options.home ?? os.homedir());
   await mkdir(path.dirname(target), { recursive: true });
   // Serialize fresh installers without borrowing the application's runtime lock.
   const lockPath = path.join(path.dirname(target), `.${path.basename(target)}.ft-next-install.lock`);

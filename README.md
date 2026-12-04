@@ -88,7 +88,7 @@ Les releases sont publiées sur la page [Releases](https://github.com/Eldayia/ft
 
 - Les archives embarquent **Node.js 22.23.5** et l'application préconstruite : aucun Node, npm ou build n'est requis sur ton poste.
 - Les chemins d'installation par défaut sont `~/.local/share/ft_next` (Linux), `%LOCALAPPDATA%\Ft_Next` (Windows) et `~/Library/Application Support/Ft_Next` (macOS, avec `~/Applications/Ft_Next.app`).
-- Les installateurs refusent une cible existante, active ou située dans un checkout Git. Ne supprime pas et ne déplace pas une ancienne installation pour contourner ce refus.
+- Les installateurs refusent une cible existante, active ou située dans un checkout Git. Seule exception : un `$HOME` lui-même versionné dans Git (setup dotfiles) ne bloque pas, la vérification s'arrêtant au répertoire home. Ne supprime pas et ne déplace pas une ancienne installation pour contourner ce refus.
 
 > [!WARNING]
 > **Le setup Windows n'est pas signé** : aucun certificat n'est fourni. Windows SmartScreen peut afficher un avertissement ou bloquer l'exécution.
