@@ -82,7 +82,12 @@ test('contrastes lisibles dans chaque thème',()=>{
     for(const surface of ['bg-soft','surface'])check(`text/${surface}`,t.text,t[surface],6.5);
     for(const surface of ['bg','bg-soft','surface'])check(`muted/${surface}`,t.muted,t[surface],4.5);
     check('text/raised',t.text,t.raised,4.5);
+    check('text-soft/raised',t['text-soft'],t.raised,4.5);
     for(const surface of ['bg','bg-soft','surface'])check(`subtle/${surface}`,t.subtle,t[surface],4.3);
+    check('subtle/bg-inset',t.subtle,t['bg-inset'],4.5);
+    check('subtle/raised',t.subtle,t.raised,4.5);
+    check('faint/bg',t.faint,t.bg,4.5);
+    check('faint/bg-inset',t.faint,t['bg-inset'],4.5);
     for(const name of ['accent-text','success-text','danger-text','warning-text'])
       for(const surface of ['bg','surface'])check(`${name}/${surface}`,t[name],t[surface],4.5);
     check('accent-text/accent-soft',t['accent-text'],mix(t.accent,t.bg,.14),4.5);
@@ -93,6 +98,13 @@ test('contrastes lisibles dans chaque thème',()=>{
     for(const name of SYNTAX)check(`${name}/bg-inset`,t[name],t['bg-inset'],4.5);
   }
   assert.deepEqual(failures,[]);
+});
+
+test('la rampe de gris text-soft/muted/subtle/faint reste distincte dans chaque thème',()=>{
+  for(const [id,t] of blocks()){
+    const greys=[t['text-soft'],t.muted,t.subtle,t.faint];
+    assert.equal(new Set(greys).size,greys.length,id);
+  }
 });
 
 test('style.css ne contient aucune couleur en dur',()=>{

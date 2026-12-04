@@ -29,8 +29,8 @@ L'éditeur de code (`src/ui/code-editor/theme.ts`) utilise `--caret`, `--selecti
 Règles :
 - `style.css` ne contient aucune couleur en dur ; tout passe par ces jetons (vérifié par `tests/theme.test.ts`).
 - Les couleurs vives brutes de Latte (vert, pêche, jaune) ne sont jamais utilisées comme texte : on utilise les variantes `*-text`.
-- Contrastes visés : texte/fond ≥ 7 (≥ 6,5 sur les surfaces), `--muted` ≥ 4,5, `--subtle` ≥ 4,3, `--accent-text`, `--*-text` et `--on-accent`/`--accent` ≥ 4,5.
-- Écarts assumés par rapport aux palettes officielles : en Latte, `--accent` vaut `#2058c8` (le bleu `#1e66f5` n'atteint pas 4,5:1 sur les teintes douces) ; `--success-text`, `--danger-text` et `--warning-text` de Latte sont légèrement assombris pour la même raison.
+- Contrastes visés : texte/fond ≥ 7 (≥ 6,5 sur les surfaces), `--muted` ≥ 4,5, `--subtle` ≥ 4,3 sur les fonds et ≥ 4,5 sur `--bg-inset` et `--raised`, `--faint` ≥ 4,5 sur `--bg` et `--bg-inset`, `--text-soft` ≥ 4,5 sur `--bg-inset` et `--raised`, `--accent-text`, `--*-text` et `--on-accent`/`--accent` ≥ 4,5.
+- Écarts assumés par rapport aux palettes officielles : en Latte, `--accent` vaut `#2058c8` (le bleu `#1e66f5` n'atteint pas 4,5:1 sur les teintes douces) ; `--success-text`, `--danger-text` et `--warning-text` de Latte sont légèrement assombris pour la même raison ; les gris secondaires (`--faint`, `--subtle`, `--text-soft` et `--muted` en Latte) sont assombris dans les thèmes clairs et éclaircis dans les thèmes sombres (le `--raised` de Frappé est assombri) pour tenir les seuils ci-dessus sur les paires réelles du CSS (`.notice`, `.local-tag`, numéros de ligne des leçons).
 - L'accent sert aux actions et sélections, pas à décorer tout l'écran.
 
 Pas de particules, vidéo de fond, gros halos ou gamification agressive. Les animations restent discrètes. L'inspiration « eau » doit rester une sensation de fluidité, pas un décor.

@@ -16,4 +16,4 @@ Enrichir les leçons et les cas limites à partir des retours d’usage.
 - répétition espacée plus avancée ;
 - éventuellement intégration 42 via OAuth.
 
-Hors scope actuel : mobile, cloud sync, réseau social, streaks, XP, LLM central et microservices.
+Layout < 760 px : supporté minimal (navigation accessible, pas d'optimisation mobile avancée). Hors scope actuel : cloud sync, réseau social, streaks, XP, LLM central et microservices.
